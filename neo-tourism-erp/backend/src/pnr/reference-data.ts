@@ -1,0 +1,162 @@
+import type { AirportReference } from './pnr.types';
+
+// Airport names/cities are a reviewed subset of the public-domain OurAirports
+// data. IANA zone identifiers are interpreted by the host Intl implementation.
+// Unknown codes stay unknown and require review; this is not a universal dataset.
+export const AIRPORTS: Record<string, AirportReference> = {
+  AKL: {
+    code: 'AKL',
+    name: 'Auckland International Airport',
+    city: 'Auckland',
+    country: 'New Zealand',
+    timeZone: 'Pacific/Auckland',
+  },
+  AUH: {
+    code: 'AUH',
+    name: 'Zayed International Airport',
+    city: 'Abu Dhabi',
+    country: 'United Arab Emirates',
+    timeZone: 'Asia/Dubai',
+  },
+  BKK: {
+    code: 'BKK',
+    name: 'Suvarnabhumi Airport',
+    city: 'Bangkok',
+    country: 'Thailand',
+    timeZone: 'Asia/Bangkok',
+  },
+  CDG: {
+    code: 'CDG',
+    name: 'Charles de Gaulle International Airport',
+    city: 'Paris',
+    country: 'France',
+    timeZone: 'Europe/Paris',
+  },
+  CMB: {
+    code: 'CMB',
+    name: 'Bandaranaike International Airport',
+    city: 'Colombo',
+    country: 'Sri Lanka',
+    timeZone: 'Asia/Colombo',
+  },
+  DOH: {
+    code: 'DOH',
+    name: 'Hamad International Airport',
+    city: 'Doha',
+    country: 'Qatar',
+    timeZone: 'Asia/Qatar',
+  },
+  DXB: {
+    code: 'DXB',
+    name: 'Dubai International Airport',
+    city: 'Dubai',
+    country: 'United Arab Emirates',
+    timeZone: 'Asia/Dubai',
+  },
+  FRA: {
+    code: 'FRA',
+    name: 'Frankfurt Airport',
+    city: 'Frankfurt',
+    country: 'Germany',
+    timeZone: 'Europe/Berlin',
+  },
+  HKG: {
+    code: 'HKG',
+    name: 'Hong Kong International Airport',
+    city: 'Hong Kong',
+    country: 'Hong Kong',
+    timeZone: 'Asia/Hong_Kong',
+  },
+  HNL: {
+    code: 'HNL',
+    name: 'Daniel K. Inouye International Airport',
+    city: 'Honolulu',
+    country: 'United States',
+    timeZone: 'Pacific/Honolulu',
+  },
+  JFK: {
+    code: 'JFK',
+    name: 'John F. Kennedy International Airport',
+    city: 'New York',
+    country: 'United States',
+    timeZone: 'America/New_York',
+  },
+  LAX: {
+    code: 'LAX',
+    name: 'Los Angeles International Airport',
+    city: 'Los Angeles',
+    country: 'United States',
+    timeZone: 'America/Los_Angeles',
+  },
+  LHR: {
+    code: 'LHR',
+    name: 'London Heathrow Airport',
+    city: 'London',
+    country: 'United Kingdom',
+    timeZone: 'Europe/London',
+  },
+  MLE: {
+    code: 'MLE',
+    name: 'Velana International Airport',
+    city: 'Male',
+    country: 'Maldives',
+    timeZone: 'Indian/Maldives',
+  },
+  MNL: {
+    code: 'MNL',
+    name: 'Ninoy Aquino International Airport',
+    city: 'Manila',
+    country: 'Philippines',
+    timeZone: 'Asia/Manila',
+  },
+  NRT: {
+    code: 'NRT',
+    name: 'Narita International Airport',
+    city: 'Tokyo',
+    country: 'Japan',
+    timeZone: 'Asia/Tokyo',
+  },
+  SIN: {
+    code: 'SIN',
+    name: 'Singapore Changi Airport',
+    city: 'Singapore',
+    country: 'Singapore',
+    timeZone: 'Asia/Singapore',
+  },
+  SYD: {
+    code: 'SYD',
+    name: 'Sydney Kingsford Smith International Airport',
+    city: 'Sydney',
+    country: 'Australia',
+    timeZone: 'Australia/Sydney',
+  },
+};
+
+export const AIRLINES: Record<string, string> = {
+  AA: 'American Airlines',
+  BA: 'British Airways',
+  CX: 'Cathay Pacific',
+  EK: 'Emirates',
+  EY: 'Etihad Airways',
+  QF: 'Qantas',
+  QR: 'Qatar Airways',
+  SQ: 'Singapore Airlines',
+  UL: 'SriLankan Airlines',
+};
+
+export const CABIN_BY_CLASS: Record<string, string> = {
+  F: 'First',
+  A: 'First',
+  J: 'Business',
+  C: 'Business',
+  D: 'Business',
+  W: 'Premium Economy',
+  P: 'Premium Economy',
+  Y: 'Economy',
+  B: 'Economy',
+  H: 'Economy',
+  K: 'Economy',
+  M: 'Economy',
+  Q: 'Economy',
+  V: 'Economy',
+};
