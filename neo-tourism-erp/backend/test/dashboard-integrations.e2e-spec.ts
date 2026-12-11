@@ -149,6 +149,7 @@ describe('Management dashboard and integration foundation (e2e)', () => {
         source: 'TEST',
         destination: 'Paris',
         createdById: management.id,
+        assignedUserId: management.id,
         createdAt: new Date('2026-08-23T08:00:00.000Z'),
       },
     });
@@ -166,6 +167,11 @@ describe('Management dashboard and integration foundation (e2e)', () => {
   });
 
   it('authorizes management, rejects unauthorized users, and hides finance fields without finance permission', async () => {
+    const home = await request(app.getHttpServer())
+      .get('/dashboard')
+      .set('Authorization', `Bearer ${managementToken}`)
+      .expect(200);
+    expect(home.body).toHaveProperty('recentNotifications');
     const full = await request(app.getHttpServer())
       .get('/dashboard/management')
       .set('Authorization', `Bearer ${managementToken}`)
@@ -221,7 +227,8 @@ describe('Management dashboard and integration foundation (e2e)', () => {
     });
     expect(response.body.kpis.attentionLeads).toBe(directAttention);
     expect(response.body.conversion.totalLeads).toBe(directTotal);
-    expect(response.body.pipeline.QUOTING).toBeGreaterThanOrEqual(1);
+    expect(response.body.kpis.quoting).toBeGreaterThanOrEqual(1);
+    expect(response.body.pipeline).not.toHaveProperty('QUOTING');
     expect(response.body.ageing).toEqual(
       expect.objectContaining({
         zeroToOneDays: expect.any(Number),
@@ -265,6 +272,21 @@ describe('Management dashboard and integration foundation (e2e)', () => {
         },
       }),
     );
+  });
+
+  it('does not claim a configured website provider has connected before success', async () => {
+    await prisma.integrationEvent.deleteMany({
+      where: { provider: { name: 'Neo Tourism Website' } },
+    });
+    await prisma.integrationProvider.deleteMany({
+      where: { name: 'Neo Tourism Website' },
+    });
+    const status = await request(app.getHttpServer())
+      .get('/integrations/status')
+      .set('Authorization', `Bearer ${managementToken}`)
+      .expect(200);
+    expect(status.body.website.status).toBe('DISABLED');
+    expect(status.body.website.lastSuccessAt).toBeNull();
   });
 
   it('securely creates website leads, reuses customers, and prevents duplicate delivery', async () => {
@@ -325,6 +347,29 @@ describe('Management dashboard and integration foundation (e2e)', () => {
       })
       .expect(201);
     expect(existing.body.customerId).toBe(baselineCustomerId);
+    const phoneCustomer = await prisma.customer.create({
+      data: {
+        firstName: 'Phone',
+        lastName: 'Owner',
+        email: `conflict-phone-${suffix}@test.local`,
+        phone: `+9475${String(suffix).slice(-7)}`,
+        createdById: managementUserId,
+        updatedById: managementUserId,
+      },
+    });
+    const conflictingIdentity = await request(app.getHttpServer())
+      .post('/integrations/website/leads')
+      .set('x-webhook-secret', process.env.WEBSITE_WEBHOOK_SECRET!)
+      .send({
+        firstName: 'Identity',
+        lastName: 'Conflict',
+        email: `existing-web-${suffix}@test.local`,
+        phone: phoneCustomer.phone,
+        externalReference: `WEB-CONFLICT-${suffix}`,
+      })
+      .expect(201);
+    expect(conflictingIdentity.body.customerId).not.toBe(baselineCustomerId);
+    expect(conflictingIdentity.body.customerId).not.toBe(phoneCustomer.id);
     await request(app.getHttpServer())
       .post('/integrations/website/leads')
       .set('x-webhook-secret', 'wrong-secret')
@@ -354,7 +399,47 @@ describe('Management dashboard and integration foundation (e2e)', () => {
     ).toBeGreaterThanOrEqual(2);
   });
 
+  it('rejects webhook writes when the configured system user is disabled', async () => {
+    await prisma.user.update({
+      where: { id: managementUserId },
+      data: { isActive: false },
+    });
+    await request(app.getHttpServer())
+      .post('/integrations/website/leads')
+      .set('x-webhook-secret', process.env.WEBSITE_WEBHOOK_SECRET!)
+      .send({
+        firstName: 'Disabled',
+        lastName: 'System User',
+        email: `disabled-system-${suffix}@test.local`,
+        externalReference: `WEB-DISABLED-${suffix}`,
+      })
+      .expect(503);
+    await prisma.user.update({
+      where: { id: managementUserId },
+      data: { isActive: true },
+    });
+    expect(
+      await prisma.customer.count({
+        where: { email: `disabled-system-${suffix}@test.local` },
+      }),
+    ).toBe(0);
+  });
+
   it('returns safe provider status and preserves an error state without exposing secrets', async () => {
+    await request(app.getHttpServer())
+      .get('/integrations/status')
+      .set('Authorization', `Bearer ${limitedToken}`)
+      .expect(403);
+    await request(app.getHttpServer())
+      .patch('/integrations/WEBSITE')
+      .set('Authorization', `Bearer ${limitedToken}`)
+      .send({ isEnabled: false })
+      .expect(403);
+    await request(app.getHttpServer())
+      .patch('/integrations/WISE')
+      .set('Authorization', `Bearer ${managementToken}`)
+      .send({ isEnabled: true })
+      .expect(400);
     const initial = await request(app.getHttpServer())
       .get('/integrations/status')
       .set('Authorization', `Bearer ${managementToken}`)
@@ -385,6 +470,10 @@ describe('Management dashboard and integration foundation (e2e)', () => {
     const before = await prisma.callLog.count();
     await request(app.getHttpServer())
       .post(`/integrations/telephony/leads/${baselineLeadId}/call`)
+      .set('Authorization', `Bearer ${unauthorizedToken}`)
+      .expect(403);
+    await request(app.getHttpServer())
+      .post(`/integrations/telephony/leads/${baselineLeadId}/call`)
       .set('Authorization', `Bearer ${managementToken}`)
       .expect(503)
       .expect(({ body }) =>
@@ -413,6 +502,7 @@ describe('Management dashboard and integration foundation (e2e)', () => {
                 in: [
                   `new-web-${suffix}@test.local`,
                   `existing-web-${suffix}@test.local`,
+                  `conflict-phone-${suffix}@test.local`,
                 ],
               },
             },

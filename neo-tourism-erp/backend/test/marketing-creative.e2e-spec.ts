@@ -5,6 +5,7 @@ import * as bcrypt from 'bcrypt';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
+import { ContentService } from '../src/marketing/content/content.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 describe('NEO FLOW and GREENLIGHT (e2e)', () => {
@@ -29,6 +30,7 @@ describe('NEO FLOW and GREENLIGHT (e2e)', () => {
   const saleIds: string[] = [];
   const leadIds: string[] = [];
   const customerIds: string[] = [];
+  const assetIds: string[] = [];
   const suffix = Date.now();
   const password = 'CreativeLaunch123!';
 
@@ -190,6 +192,11 @@ describe('NEO FLOW and GREENLIGHT (e2e)', () => {
       .send({ stage: 'CREATING' })
       .expect(409);
     await request(app.getHttpServer())
+      .post(`/marketing/content/${contentId}/versions`)
+      .set('Authorization', `Bearer ${creatorToken}`)
+      .send({ caption: 'Unreviewed price change' })
+      .expect(409);
+    await request(app.getHttpServer())
       .post(`/marketing/approvals/${firstApproval.body.id}/approve`)
       .set('Authorization', `Bearer ${salesToken}`)
       .send({})
@@ -273,6 +280,11 @@ describe('NEO FLOW and GREENLIGHT (e2e)', () => {
       .set('Authorization', `Bearer ${managerToken}`)
       .send({})
       .expect(409);
+    await request(app.getHttpServer())
+      .post(`/marketing/content/${contentId}/publications`)
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({ channel: 'INSTAGRAM', scheduledAt: future(3) })
+      .expect(409);
     await expect(
       prisma.marketingContent.findUniqueOrThrow({ where: { id: contentId } }),
     ).resolves.toMatchObject({ stage: 'LIVE' });
@@ -314,6 +326,7 @@ describe('NEO FLOW and GREENLIGHT (e2e)', () => {
     const booking = await prisma.booking.create({
       data: {
         folderNumber: `MKT-${suffix}`,
+        folderNumberCanonical: `MKT-${suffix}`,
         customerId: customer.id,
         leadId: lead.id,
         saleSubmissionId: sale.id,
@@ -528,6 +541,250 @@ describe('NEO FLOW and GREENLIGHT (e2e)', () => {
       .expect(400);
   });
 
+  it('uploads one private image and reuses it across content versions', async () => {
+    const active = await prisma.branch.findFirst({
+      where: { isActive: true },
+      select: { id: true },
+    });
+    if (active) {
+      await prisma.userBranch.create({
+        data: {
+          userId: creatorId,
+          branchId: active.id,
+          grantedById: managerId,
+          isDefault: true,
+        },
+      });
+    }
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO2tS0cAAAAASUVORK5CYII=',
+      'base64',
+    );
+    const endpoint = '/marketing/assets';
+    const first = await request(app.getHttpServer())
+      .post(endpoint)
+      .set('Authorization', `Bearer ${creatorToken}`)
+      .attach('file', png, 'travel.png')
+      .expect(201);
+    assetIds.push(first.body.id as string);
+    expect(first.body).toMatchObject({
+      reused: false,
+      mimeType: 'image/png',
+      width: 1,
+      height: 1,
+    });
+    const again = await request(app.getHttpServer())
+      .post(endpoint)
+      .set('Authorization', `Bearer ${creatorToken}`)
+      .attach('file', png, 'travel.png')
+      .expect(201);
+    expect(again.body).toMatchObject({ id: first.body.id, reused: true });
+    await request(app.getHttpServer())
+      .get(`${endpoint}/${first.body.id}/file`)
+      .set('Authorization', `Bearer ${salesToken}`)
+      .expect(403);
+    const fetched = await request(app.getHttpServer())
+      .get(`${endpoint}/${first.body.id}/file`)
+      .set('Authorization', `Bearer ${creatorToken}`)
+      .expect(200);
+    expect(Buffer.from(fetched.body as Buffer).equals(png)).toBe(true);
+    for (const title of ['Media A', 'Media B']) {
+      const content = await createContent(title);
+      contentIds.push(content.id);
+      await request(app.getHttpServer())
+        .patch(`/marketing/content/${content.id}/stage`)
+        .set('Authorization', `Bearer ${creatorToken}`)
+        .send({ stage: 'CREATING' })
+        .expect(200);
+      const version = await request(app.getHttpServer())
+        .post(`/marketing/content/${content.id}/versions`)
+        .set('Authorization', `Bearer ${creatorToken}`)
+        .send({ assetId: first.body.id, caption: title })
+        .expect(201);
+      expect(version.body.assetId).toBe(first.body.id);
+    }
+    expect(
+      await prisma.marketingAsset.count({
+        where: { id: first.body.id as string },
+      }),
+    ).toBe(1);
+  });
+
+  it('processes independent mock destinations without duplicate publication', async () => {
+    const previous = process.env.MARKETING_MOCK_PUBLISHING;
+    process.env.MARKETING_MOCK_PUBLISHING = 'true';
+    try {
+      const content = await createContent('Mock campaign content');
+      contentIds.push(content.id);
+      await request(app.getHttpServer())
+        .patch(`/marketing/content/${content.id}/stage`)
+        .set('Authorization', `Bearer ${creatorToken}`)
+        .send({ stage: 'CREATING' })
+        .expect(200);
+      await request(app.getHttpServer())
+        .post(`/marketing/content/${content.id}/versions`)
+        .set('Authorization', `Bearer ${creatorToken}`)
+        .send({
+          caption: 'Mock only',
+          selectedChannels: ['FACEBOOK', 'INSTAGRAM'],
+          facebookCaption: 'Facebook mock copy',
+          instagramCaption: 'Instagram mock copy',
+        })
+        .expect(201);
+      const approval = await request(app.getHttpServer())
+        .post(`/marketing/content/${content.id}/submit-review`)
+        .set('Authorization', `Bearer ${creatorToken}`)
+        .send({})
+        .expect(201);
+      await request(app.getHttpServer())
+        .post(`/marketing/approvals/${approval.body.id}/approve`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({})
+        .expect(201);
+      const version = await prisma.marketingContentVersion.findFirstOrThrow({
+        where: { contentId: content.id },
+      });
+      expect(version).toMatchObject({
+        selectedChannels: ['FACEBOOK', 'INSTAGRAM'],
+        facebookCaption: 'Facebook mock copy',
+        instagramCaption: 'Instagram mock copy',
+      });
+      await request(app.getHttpServer())
+        .post(`/marketing/content/${content.id}/publications`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({ channel: 'WEBSITE', scheduledAt: future(1) })
+        .expect(409);
+      const createMock = async (channel: string, mockScenario: string) => {
+        const response = await request(app.getHttpServer())
+          .post(`/marketing/content/${content.id}/publications`)
+          .set('Authorization', `Bearer ${managerToken}`)
+          .send({ channel, scheduledAt: future(1), mode: 'MOCK', mockScenario })
+          .expect(201);
+        publicationIds.push(response.body.id as string);
+        return response.body.id as string;
+      };
+      const facebookId = await createMock('FACEBOOK', 'SUCCESS');
+      const instagramId = await createMock('INSTAGRAM', 'RATE_LIMIT');
+      await request(app.getHttpServer())
+        .post(`/marketing/publications/${facebookId}/mock-run`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({})
+        .expect(403);
+      await request(app.getHttpServer())
+        .post(`/marketing/publications/${facebookId}/mock-run`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({})
+        .expect(201)
+        .expect(({ body }) =>
+          expect(body).toMatchObject({
+            mode: 'MOCK',
+            status: 'PUBLISHED',
+            attemptCount: 1,
+          }),
+        );
+      await request(app.getHttpServer())
+        .post(`/marketing/publications/${facebookId}/mock-run`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({})
+        .expect(409);
+      await prisma.marketingPublication.update({
+        where: { id: instagramId },
+        data: { scheduledAt: new Date(Date.now() - 60_000) },
+      });
+      await app.get(ContentService).runDueMockPublications();
+      expect(
+        await prisma.marketingPublication.findUniqueOrThrow({
+          where: { id: instagramId },
+        }),
+      ).toMatchObject({
+        status: 'FAILED',
+        lastError: 'RATE_LIMIT',
+        attemptCount: 1,
+      });
+      await request(app.getHttpServer())
+        .post(`/marketing/publications/${instagramId}/mock-run`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({ scenario: 'SUCCESS' })
+        .expect(201)
+        .expect(({ body }) =>
+          expect(body).toMatchObject({ status: 'PUBLISHED', attemptCount: 2 }),
+        );
+      expect(
+        await prisma.marketingPublication.findUniqueOrThrow({
+          where: { id: facebookId },
+        }),
+      ).toMatchObject({ status: 'PUBLISHED', attemptCount: 1 });
+    } finally {
+      if (previous === undefined) delete process.env.MARKETING_MOCK_PUBLISHING;
+      else process.env.MARKETING_MOCK_PUBLISHING = previous;
+    }
+  });
+
+  it('invalidates approval and cancels schedules after material creative edits', async () => {
+    const content = await createContent('Approved offer title');
+    contentIds.push(content.id);
+    await request(app.getHttpServer())
+      .patch(`/marketing/content/${content.id}/stage`)
+      .set('Authorization', `Bearer ${creatorToken}`)
+      .send({ stage: 'CREATING' })
+      .expect(200);
+    await request(app.getHttpServer())
+      .post(`/marketing/content/${content.id}/versions`)
+      .set('Authorization', `Bearer ${creatorToken}`)
+      .send({ caption: 'Offer caption' })
+      .expect(201);
+    const approval = await request(app.getHttpServer())
+      .post(`/marketing/content/${content.id}/submit-review`)
+      .set('Authorization', `Bearer ${creatorToken}`)
+      .send({})
+      .expect(201);
+    await request(app.getHttpServer())
+      .post(`/marketing/approvals/${approval.body.id}/approve`)
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({})
+      .expect(201);
+    const scheduled = await request(app.getHttpServer())
+      .post(`/marketing/content/${content.id}/publications`)
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({ channel: 'FACEBOOK', scheduledAt: future(2) })
+      .expect(201);
+    publicationIds.push(scheduled.body.id as string);
+    await request(app.getHttpServer())
+      .patch(`/marketing/content/${content.id}`)
+      .set('Authorization', `Bearer ${creatorToken}`)
+      .send({ title: 'Revised offer title' })
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({ stage: 'CREATING', reviewRequired: true }),
+      );
+    expect(
+      await prisma.marketingPublication.findUniqueOrThrow({
+        where: { id: scheduled.body.id as string },
+      }),
+    ).toMatchObject({ status: 'REMOVED' });
+    await request(app.getHttpServer())
+      .post(`/marketing/content/${content.id}/publications`)
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({ channel: 'INSTAGRAM', scheduledAt: future(2) })
+      .expect(409);
+    const renewed = await request(app.getHttpServer())
+      .post(`/marketing/content/${content.id}/submit-review`)
+      .set('Authorization', `Bearer ${creatorToken}`)
+      .send({})
+      .expect(201);
+    await request(app.getHttpServer())
+      .post(`/marketing/approvals/${renewed.body.id}/approve`)
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({})
+      .expect(201);
+    await request(app.getHttpServer())
+      .post(`/marketing/content/${content.id}/publications`)
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({ channel: 'INSTAGRAM', scheduledAt: future(2) })
+      .expect(201)
+      .then(({ body }) => publicationIds.push(body.id as string));
+  });
+
   async function createDeal() {
     return (
       await request(app.getHttpServer())
@@ -607,6 +864,7 @@ describe('NEO FLOW and GREENLIGHT (e2e)', () => {
               entityType: 'MarketingPublication',
               entityId: { in: publicationIds },
             },
+            { entityType: 'MarketingAsset', entityId: { in: assetIds } },
           ],
         },
       });
@@ -614,7 +872,9 @@ describe('NEO FLOW and GREENLIGHT (e2e)', () => {
         where: { id: { in: attributionIds } },
       });
       await prisma.booking.deleteMany({ where: { id: { in: bookingIds } } });
-      await prisma.saleSubmission.deleteMany({ where: { id: { in: saleIds } } });
+      await prisma.saleSubmission.deleteMany({
+        where: { id: { in: saleIds } },
+      });
       await prisma.lead.deleteMany({ where: { id: { in: leadIds } } });
       await prisma.customer.deleteMany({ where: { id: { in: customerIds } } });
       await prisma.marketingContentComment.deleteMany({
@@ -633,6 +893,9 @@ describe('NEO FLOW and GREENLIGHT (e2e)', () => {
       await prisma.marketingContentVersion.deleteMany({
         where: { contentId: { in: contentIds } },
       });
+      await prisma.marketingAsset.deleteMany({
+        where: { id: { in: assetIds } },
+      });
       await prisma.marketingContent.deleteMany({
         where: { id: { in: contentIds } },
       });
@@ -641,6 +904,9 @@ describe('NEO FLOW and GREENLIGHT (e2e)', () => {
       });
       await prisma.marketingDeal.deleteMany({ where: { id: { in: dealIds } } });
       await prisma.userRole.deleteMany({ where: { userId: { in: userIds } } });
+      await prisma.userBranch.deleteMany({
+        where: { userId: { in: userIds } },
+      });
       await prisma.user.deleteMany({ where: { id: { in: userIds } } });
       await prisma.rolePermission.deleteMany({
         where: { roleId: { in: roleIds } },

@@ -190,6 +190,11 @@ describe('NEO LAUNCH marketing deals (e2e)', () => {
       .send({})
       .expect(201)
       .expect(({ body }) => expect(body.status).toBe('LIVE'));
+    await request(app.getHttpServer())
+      .post(`/marketing/deals/${deal.id}/go-live`)
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({})
+      .expect(409);
     const sales = await request(app.getHttpServer())
       .get('/marketing/deals/sales/available')
       .set('Authorization', `Bearer ${salesToken}`)

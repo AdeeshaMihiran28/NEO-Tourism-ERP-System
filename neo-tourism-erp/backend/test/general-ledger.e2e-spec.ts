@@ -140,6 +140,7 @@ describe('Accounting Phase 3 general ledger (e2e)', () => {
     const booking = await prisma.booking.create({
       data: {
         folderNumber: `NT-GL-${String(suffix).slice(-7)}`,
+        folderNumberCanonical: `NT-GL-${String(suffix).slice(-7)}`,
         customerId: customer.id,
         leadId: lead.id,
         saleSubmissionId: sale.id,

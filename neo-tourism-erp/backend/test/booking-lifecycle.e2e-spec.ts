@@ -141,6 +141,7 @@ describe('Booking travel lifecycle and folder closing (e2e)', () => {
       const booking = await prisma.booking.create({
         data: {
           folderNumber: `NT-2098-${String(suffix + index).slice(-6)}`,
+          folderNumberCanonical: `NT-2098-${String(suffix + index).slice(-6)}`,
           customerId,
           leadId: lead.id,
           saleSubmissionId: sale.id,
@@ -235,7 +236,7 @@ describe('Booking travel lifecycle and folder closing (e2e)', () => {
     expect(values.every((x) => x.folderStatus === 'OPEN')).toBe(true);
   });
 
-  it('all three complete closes folder and marks a repeat passenger', async () => {
+  it('all three complete closes the folder without changing classification', async () => {
     await request(app.getHttpServer())
       .post(`/bookings/${bookingIds[0]}/operations/complete`)
       .set('Authorization', `Bearer ${managerToken}`)
@@ -257,7 +258,7 @@ describe('Booking travel lifecycle and folder closing (e2e)', () => {
       prisma.customer
         .findUniqueOrThrow({ where: { id: customerId } })
         .then((c) => c.customerType),
-    ).resolves.toBe('REPEAT');
+    ).resolves.toBe('NEW');
   });
 
   it('blocks normal closed-folder edits and allows exceptional authorized edits', async () => {
@@ -344,7 +345,7 @@ describe('Booking travel lifecycle and folder closing (e2e)', () => {
     ).resolves.toBe('CLOSED');
   });
 
-  it('Customer 360 returns real booking history and repeat metrics', async () => {
+  it('Customer 360 returns real booking history and current metrics', async () => {
     const response = await request(app.getHttpServer())
       .get(`/customers/${customerId}`)
       .set('Authorization', `Bearer ${managerToken}`)
@@ -353,14 +354,14 @@ describe('Booking travel lifecycle and folder closing (e2e)', () => {
       bookings: Array<{ id: string }>;
       summary: {
         totalBookings: number;
-        completedTrips: number;
-        repeatPassenger: boolean;
+        totalCompletedSales: number;
+        latestBookingAt: string | null;
       };
     };
     expect(body.bookings).toHaveLength(4);
     expect(body.summary.totalBookings).toBe(4);
-    expect(body.summary.completedTrips).toBeGreaterThanOrEqual(1);
-    expect(body.summary.repeatPassenger).toBe(true);
+    expect(body.summary.totalCompletedSales).toBe(0);
+    expect(body.summary.latestBookingAt).toEqual(expect.any(String));
   });
 
   it('records lifecycle audit events', async () => {

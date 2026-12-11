@@ -9,6 +9,9 @@ import { PrismaService } from '../src/prisma/prisma.service';
 interface LoginBody {
   accessToken: string;
 }
+interface IdBody {
+  id: string;
+}
 interface BookingBody {
   id: string;
   folderNumber: string;
@@ -28,6 +31,8 @@ describe('Booking operations foundation (e2e)', () => {
   let saleId: string;
   let unacceptedSaleId: string;
   let bookingId: string;
+  let passengerId: string;
+  let folderSchemeId: string;
   const bookingIds: string[] = [];
   const saleIds: string[] = [];
   const leadIds: string[] = [];
@@ -164,6 +169,18 @@ describe('Booking operations foundation (e2e)', () => {
       operationsOwner.id,
     );
     operationsOwnerId = operationsOwner.id;
+    const scheme = await prisma.folderNumberScheme.create({
+      data: {
+        name: `Booking test scheme ${suffix}`,
+        prefix: `BT-${suffix}-`,
+        padding: 4,
+        startNumber: 1,
+        nextNumber: 1,
+        isActive: true,
+        createdById: ops.id,
+      },
+    });
+    folderSchemeId = scheme.id;
     const login = async (email: string) =>
       (
         await request(app.getHttpServer())
@@ -240,6 +257,18 @@ describe('Booking operations foundation (e2e)', () => {
     await prisma.bookingNote.deleteMany({
       where: { bookingId: { in: bookingIds } },
     });
+    await prisma.bookingSpecialRequestHistory.deleteMany({
+      where: { specialRequest: { bookingId: { in: bookingIds } } },
+    });
+    await prisma.bookingSpecialRequest.deleteMany({
+      where: { bookingId: { in: bookingIds } },
+    });
+    await prisma.bookingChecklistHistory.deleteMany({
+      where: { checklistItem: { bookingId: { in: bookingIds } } },
+    });
+    await prisma.bookingChecklistItem.deleteMany({
+      where: { bookingId: { in: bookingIds } },
+    });
     await prisma.bookingDocument.deleteMany({
       where: { bookingId: { in: bookingIds } },
     });
@@ -253,6 +282,12 @@ describe('Booking operations foundation (e2e)', () => {
       where: { bookingId: { in: bookingIds } },
     });
     await prisma.booking.deleteMany({ where: { id: { in: bookingIds } } });
+    await prisma.folderNumberAllocation.deleteMany({
+      where: { schemeId: folderSchemeId },
+    });
+    await prisma.folderNumberScheme.deleteMany({
+      where: { id: folderSchemeId },
+    });
     await prisma.supplier.deleteMany({
       where: { name: { startsWith: `Test Supplier ${suffix}` } },
     });
@@ -278,7 +313,7 @@ describe('Booking operations foundation (e2e)', () => {
     const body = response.body as BookingBody;
     bookingId = body.id;
     bookingIds.push(body.id);
-    expect(body.folderNumber).toMatch(/^NT-\d{4}-\d{6}$/);
+    expect(body.folderNumber).toMatch(new RegExp(`^BT-${suffix}-\\d{4}$`));
     expect(body).toMatchObject({
       destination: 'Destination 1',
       sellingPrice: '3200',
@@ -306,7 +341,7 @@ describe('Booking operations foundation (e2e)', () => {
     expect(new Set(bodies.map((b) => b.folderNumber)).size).toBe(2);
   });
   it('adds passenger, supplier, and PNR reference', async () => {
-    await request(app.getHttpServer())
+    const passenger = await request(app.getHttpServer())
       .post(`/bookings/${bookingId}/passengers`)
       .set('Authorization', `Bearer ${opsToken}`)
       .send({
@@ -316,6 +351,7 @@ describe('Booking operations foundation (e2e)', () => {
         isPrimaryPassenger: true,
       })
       .expect(201);
+    passengerId = (passenger.body as IdBody).id;
     await request(app.getHttpServer())
       .post(`/bookings/${bookingId}/suppliers`)
       .set('Authorization', `Bearer ${opsToken}`)
@@ -333,6 +369,110 @@ describe('Booking operations foundation (e2e)', () => {
       .set('Authorization', `Bearer ${opsToken}`)
       .send({ type: 'PNR', reference: 'ABC123' })
       .expect(201);
+  });
+  it('filters bookings by passenger, PNR, supplier reference, source, and payment state', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/bookings')
+      .query({
+        passenger: 'John Smith',
+        pnr: 'ABC123',
+        supplierReference: 'EK-REF',
+        folderSource: 'SALE_SUBMISSION',
+        paymentStatus: 'UNPAID',
+      })
+      .set('Authorization', `Bearer ${opsToken}`)
+      .expect(200);
+    const body = response.body as {
+      data: Array<{ id: string }>;
+      pagination: { total: number };
+    };
+    expect(body.pagination.total).toBe(1);
+    expect(body.data.map((item) => item.id)).toEqual([bookingId]);
+  });
+  it('records special requests and checklist verification', async () => {
+    const created = await request(app.getHttpServer())
+      .post(`/bookings/${bookingId}/special-requests`)
+      .set('Authorization', `Bearer ${opsToken}`)
+      .send({
+        type: 'DIETARY',
+        details: 'Vegetarian meal',
+        passengerId,
+        responsibleUserId: operationsOwnerId,
+      })
+      .expect(201);
+    await request(app.getHttpServer())
+      .patch(
+        `/bookings/${bookingId}/special-requests/${(created.body as IdBody).id}`,
+      )
+      .set('Authorization', `Bearer ${opsToken}`)
+      .send({ status: 'SUPPLIER_CONFIRMED', notes: 'Confirmed by airline.' })
+      .expect(200);
+    await request(app.getHttpServer())
+      .post(`/bookings/${bookingId}/checklist`)
+      .set('Authorization', `Bearer ${opsToken}`)
+      .send({
+        itemType: 'PAX_NAMES',
+        state: 'CHECKED',
+        notes: 'Matched passport.',
+      })
+      .expect(201);
+    await expect(
+      prisma.bookingSpecialRequestHistory.count({
+        where: { specialRequestId: (created.body as IdBody).id },
+      }),
+    ).resolves.toBe(2);
+    await expect(
+      prisma.bookingChecklistHistory.count({
+        where: { checklistItem: { bookingId, itemType: 'PAX_NAMES' } },
+      }),
+    ).resolves.toBe(1);
+  });
+  it('secures uploaded passenger documents and preserves revisions', async () => {
+    const original = await request(app.getHttpServer())
+      .post(`/bookings/${bookingId}/document-files`)
+      .set('Authorization', `Bearer ${opsToken}`)
+      .field('category', 'E_TICKET')
+      .field('passengerId', passengerId)
+      .field('notes', 'Original ticket')
+      .attach('file', Buffer.from('%PDF-1.4 original ticket'), {
+        filename: 'ticket.pdf',
+        contentType: 'application/pdf',
+      })
+      .expect(201);
+    const documentId = (original.body as IdBody).id;
+    await request(app.getHttpServer())
+      .get(`/bookings/${bookingId}/documents/${documentId}/preview`)
+      .set('Authorization', `Bearer ${restrictedToken}`)
+      .expect(403);
+    await request(app.getHttpServer())
+      .get(`/bookings/${bookingId}/documents/${documentId}/download`)
+      .set('Authorization', `Bearer ${opsToken}`)
+      .expect('Content-Type', /application\/pdf/)
+      .expect(200);
+    const revision = await request(app.getHttpServer())
+      .post(`/bookings/${bookingId}/documents/${documentId}/revisions`)
+      .set('Authorization', `Bearer ${opsToken}`)
+      .field('category', 'E_TICKET')
+      .field('passengerId', passengerId)
+      .field('notes', 'Reissued ticket')
+      .attach('file', Buffer.from('%PDF-1.4 revised ticket'), {
+        filename: 'ticket-v2.pdf',
+        contentType: 'application/pdf',
+      })
+      .expect(201);
+    expect(revision.body).toMatchObject({
+      revisionRootId: documentId,
+      revisionNumber: 2,
+    });
+    await request(app.getHttpServer())
+      .post(`/bookings/${bookingId}/document-files`)
+      .set('Authorization', `Bearer ${opsToken}`)
+      .field('category', 'OTHER')
+      .attach('file', Buffer.from('MZ unsafe executable'), {
+        filename: 'unsafe.exe',
+        contentType: 'application/x-msdownload',
+      })
+      .expect(400);
   });
   it('assigns an Operations owner and sends notification', async () => {
     await request(app.getHttpServer())

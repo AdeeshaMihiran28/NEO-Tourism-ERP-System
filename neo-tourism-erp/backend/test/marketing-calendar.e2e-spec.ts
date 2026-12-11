@@ -383,6 +383,15 @@ describe('NEO PLAN calendar and Meta foundation (e2e)', () => {
         where: { provider: 'META', externalReference: { startsWith: 'mock-' } },
       }),
     ).toBe(2);
+    const mockPublished = await prisma.externalMarketingEvent.update({
+      where: {
+        provider_externalReference: {
+          provider: 'META',
+          externalReference: 'mock-facebook-scheduled-1',
+        },
+      },
+      data: { status: 'PUBLISHED', publishedAt: now },
+    });
     process.env.META_MOCK_FAIL = 'true';
     await request(app.getHttpServer())
       .post('/integrations/meta/sync')
@@ -398,11 +407,16 @@ describe('NEO PLAN calendar and Meta foundation (e2e)', () => {
       )
       .set('Authorization', `Bearer ${managerToken}`)
       .expect(200)
-      .expect(({ body }) =>
+      .expect(({ body }) => {
         expect(
           body.some((x: { id: string }) => x.id === `deal-expiry:${dealId}`),
-        ).toBe(true),
-      );
+        ).toBe(true);
+        expect(
+          body.find(
+            (x: { id: string }) => x.id === `external:${mockPublished.id}`,
+          )?.externalPublishStatus,
+        ).toBe('NOT_VERIFIED');
+      });
     process.env.META_MOCK_ENABLED = 'false';
     process.env.META_MOCK_FAIL = 'false';
     await request(app.getHttpServer())

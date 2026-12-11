@@ -220,6 +220,7 @@ describe('NEO SIGNAL and NEO RADAR (e2e)', () => {
         const booking = await prisma.booking.create({
           data: {
             folderNumber: `SIG-${suffix}-${index}`,
+            folderNumberCanonical: `SIG-${suffix}-${index}`,
             customerId,
             leadId: lead.id,
             saleSubmissionId: sale.id,
@@ -330,6 +331,7 @@ describe('NEO SIGNAL and NEO RADAR (e2e)', () => {
         const booking = await prisma.booking.create({
           data: {
             folderNumber: `RANK-${label}-${suffix}-${index}`,
+            folderNumberCanonical: `RANK-${label}-${suffix}-${index}`,
             customerId,
             leadId: lead.id,
             saleSubmissionId: sale.id,

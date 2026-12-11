@@ -96,6 +96,22 @@ describe('Customer 360 flow (e2e)', () => {
     });
   });
 
+  it('rejects customer status on create', async () => {
+    await request(app.getHttpServer())
+      .post('/customers')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        firstName: 'Invalid',
+        lastName: 'Status',
+        customerType: 'NEW',
+        isActive: false,
+      })
+      .expect(400)
+      .expect(({ body }: { body: { message: string[] } }) => {
+        expect(body.message).toContain('property isActive should not exist');
+      });
+  });
+
   it('views the Customer 360 record and creation audit', async () => {
     const response = await request(app.getHttpServer())
       .get(`/customers/${customerId}`)

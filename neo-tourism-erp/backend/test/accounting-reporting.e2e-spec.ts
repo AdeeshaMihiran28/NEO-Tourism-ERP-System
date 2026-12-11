@@ -141,6 +141,7 @@ describe('Accounting controls and reporting (e2e)', () => {
     const booking = await prisma.booking.create({
       data: {
         folderNumber: `P4-${suffix}`,
+        folderNumberCanonical: `P4-${suffix}`,
         customerId: customer.id,
         leadId: lead.id,
         saleSubmissionId: sale.id,

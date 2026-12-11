@@ -17,6 +17,7 @@ describe('HR and IT operations (e2e)', () => {
   let employeeId: string;
   let extraEmployeeId: string;
   const shiftIds: string[] = [];
+  const attendancePolicyIds: string[] = [];
   const roleIds: string[] = [];
   const suffix = Date.now();
   const password = 'WorkplaceTest123!';
@@ -149,6 +150,30 @@ describe('HR and IT operations (e2e)', () => {
     extraEmployeeId = created.body.id as string;
     const employeeNumber = created.body.employeeNumber as string;
     await request(app.getHttpServer())
+      .post('/hr/employees')
+      .set('Authorization', `Bearer ${staffToken}`)
+      .send({
+        firstName: 'Invalid',
+        lastName: 'Department',
+        jobTitle: 'Coordinator',
+        departmentId: '00000000-0000-4000-8000-000000000001',
+        employmentType: 'FULL_TIME',
+        joinDate: '2026-08-22',
+      })
+      .expect(400);
+    await request(app.getHttpServer())
+      .post('/hr/employees')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .send({
+        firstName: 'Unauthorized',
+        lastName: 'Hire',
+        jobTitle: 'Coordinator',
+        departmentId: department.id,
+        employmentType: 'FULL_TIME',
+        joinDate: '2026-08-22',
+      })
+      .expect(403);
+    await request(app.getHttpServer())
       .patch(`/hr/employees/${extraEmployeeId}`)
       .set('Authorization', `Bearer ${staffToken}`)
       .send({
@@ -181,10 +206,29 @@ describe('HR and IT operations (e2e)', () => {
     ).body.activeHeadcount as number;
     await request(app.getHttpServer())
       .patch(`/hr/employees/${extraEmployeeId}/status`)
-      .set('Authorization', `Bearer ${staffToken}`)
+      .set('Authorization', `Bearer ${employeeToken}`)
       .send({ status: 'INACTIVE' })
+      .expect(403);
+    await request(app.getHttpServer())
+      .patch(`/hr/employees/${extraEmployeeId}/status`)
+      .set('Authorization', `Bearer ${staffToken}`)
+      .send({ status: 'INACTIVE', reason: 'Lifecycle verification' })
       .expect(200)
       .expect(({ body }) => expect(body.employmentStatus).toBe('INACTIVE'));
+    await expect(
+      prisma.auditLog.findFirstOrThrow({
+        where: {
+          entityId: extraEmployeeId,
+          action: 'EMPLOYEE_STATUS_CHANGED',
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ).resolves.toMatchObject({
+      newValues: {
+        status: 'INACTIVE',
+        reason: 'Lifecycle verification',
+      },
+    });
     await request(app.getHttpServer())
       .get(reportPath)
       .set('Authorization', `Bearer ${staffToken}`)
@@ -281,6 +325,27 @@ describe('HR and IT operations (e2e)', () => {
       .get('/audit')
       .set('Authorization', `Bearer ${employeeToken}`)
       .expect(403);
+    await expect(
+      prisma.attendance.count({ where: { employeeId } }),
+    ).resolves.toBe(0);
+    await request(app.getHttpServer())
+      .get('/hr/attendance/status')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .expect(200)
+      .expect(({ body }) => expect(body.state).toBe('NOT_CHECKED_IN'));
+    await request(app.getHttpServer())
+      .get('/hr/attendance/status')
+      .set('Authorization', `Bearer ${staffToken}`)
+      .expect(200)
+      .expect(({ body }) => expect(body.eligible).toBe(false));
+    await request(app.getHttpServer())
+      .post('/hr/attendance/break/start')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .expect(400);
+    await request(app.getHttpServer())
+      .post('/hr/attendance/break/end')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .expect(400);
     const attendance = await request(app.getHttpServer())
       .post('/hr/attendance/check-in')
       .set('Authorization', `Bearer ${employeeToken}`)
@@ -290,7 +355,15 @@ describe('HR and IT operations (e2e)', () => {
       .post('/hr/attendance/check-in')
       .set('Authorization', `Bearer ${employeeToken}`)
       .expect(409);
-    for (let session = 0; session < 3; session += 1) {
+    await request(app.getHttpServer())
+      .get('/hr/attendance/status')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body.state).toBe('WORKING');
+        expect(body.activeSince).toBe(attendance.body.activeSince);
+      });
+    for (let session = 0; session < 2; session += 1) {
       await request(app.getHttpServer())
         .post('/hr/attendance/break/start')
         .set('Authorization', `Bearer ${employeeToken}`)
@@ -305,15 +378,26 @@ describe('HR and IT operations (e2e)', () => {
     await request(app.getHttpServer())
       .post('/hr/attendance/break/start')
       .set('Authorization', `Bearer ${employeeToken}`)
-      .expect(409);
+      .expect(201)
+      .expect(({ body }) => expect(body.state).toBe('ON_BREAK'));
+    await request(app.getHttpServer())
+      .get('/hr/attendance/status')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .expect(200)
+      .expect(({ body }) => expect(body.state).toBe('ON_BREAK'));
     await request(app.getHttpServer())
       .post('/hr/attendance/check-out')
       .set('Authorization', `Bearer ${employeeToken}`)
-      .expect(201);
+      .expect(201)
+      .expect(({ body }) => expect(body.state).toBe('CHECKED_OUT'));
     await request(app.getHttpServer())
       .post('/hr/attendance/check-in')
       .set('Authorization', `Bearer ${employeeToken}`)
       .expect(201);
+    await request(app.getHttpServer())
+      .post('/hr/attendance/break/start')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .expect(409);
     await request(app.getHttpServer())
       .post('/hr/attendance/check-out')
       .set('Authorization', `Bearer ${employeeToken}`)
@@ -333,6 +417,96 @@ describe('HR and IT operations (e2e)', () => {
         where: { attendanceId: attendance.body.id as string },
       }),
     ).toBe(3);
+    const breaks = await prisma.attendanceBreak.findMany({
+      where: { attendanceId: attendance.body.id as string },
+      orderBy: { startedAt: 'asc' },
+    });
+    const firstBreak = breaks[0];
+    expect(firstBreak.endedAt).not.toBeNull();
+    await Promise.all(
+      breaks.slice(1).map((item) =>
+        prisma.attendanceBreak.update({
+          where: { id: item.id },
+          data: { startedAt: item.endedAt! },
+        }),
+      ),
+    );
+    await prisma.attendanceBreak.update({
+      where: { id: firstBreak.id },
+      data: {
+        startedAt: new Date(firstBreak.endedAt!.getTime() - 60 * 60 * 1000),
+      },
+    });
+    const exactAllowance = await request(app.getHttpServer())
+      .get('/hr/attendance/my')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .expect(200);
+    expect(exactAllowance.body[0].breakSeconds).toBe(3600);
+    expect(exactAllowance.body[0].excessBreakSeconds).toBe(0);
+    await prisma.attendanceBreak.update({
+      where: { id: firstBreak.id },
+      data: {
+        startedAt: new Date(firstBreak.endedAt!.getTime() - 75 * 60 * 1000),
+      },
+    });
+    const exceeded = await request(app.getHttpServer())
+      .get('/hr/attendance/my')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .expect(200);
+    expect(exceeded.body[0].breakSeconds).toBe(4500);
+    expect(exceeded.body[0].excessBreakSeconds).toBe(900);
+    const flexiblePolicy = await prisma.attendancePolicy.create({
+      data: {
+        name: `FLEXIBLE_${suffix}`,
+        flexibleBreaks: true,
+      },
+    });
+    attendancePolicyIds.push(flexiblePolicy.id);
+    await prisma.employee.update({
+      where: { id: employeeId },
+      data: { attendancePolicyId: flexiblePolicy.id },
+    });
+    const flexible = await request(app.getHttpServer())
+      .get('/hr/attendance/my')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .expect(200);
+    expect(flexible.body[0].breakSeconds).toBe(4500);
+    expect(flexible.body[0].excessBreakSeconds).toBeNull();
+    await request(app.getHttpServer())
+      .patch(`/hr/attendance/${attendance.body.id}`)
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .send({ status: 'LATE', notes: 'Unauthorized correction' })
+      .expect(403);
+    await request(app.getHttpServer())
+      .patch(`/hr/attendance/${attendance.body.id}`)
+      .set('Authorization', `Bearer ${staffToken}`)
+      .send({ status: 'LATE' })
+      .expect(400);
+    await request(app.getHttpServer())
+      .patch(`/hr/attendance/${attendance.body.id}`)
+      .set('Authorization', `Bearer ${staffToken}`)
+      .send({ status: 'LATE', notes: 'Verified clock correction' })
+      .expect(200)
+      .expect(({ body }) => expect(body.status).toBe('LATE'));
+    await expect(
+      prisma.auditLog.findFirstOrThrow({
+        where: {
+          entityId: attendance.body.id as string,
+          action: 'ATTENDANCE_CORRECTED',
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ).resolves.toMatchObject({
+      oldValues: { status: 'PRESENT' },
+      newValues: {
+        status: 'LATE',
+        notes: 'Verified clock correction',
+      },
+    });
+    await prisma.employee.update({
+      where: { id: employeeId },
+      data: { attendancePolicyId: null },
+    });
   });
 
   it('submits and approves leave with an audit trail', async () => {
@@ -489,6 +663,9 @@ describe('HR and IT operations (e2e)', () => {
         where: { employeeId: { in: employeeIds } },
       });
       await prisma.employee.deleteMany({ where: { id: { in: employeeIds } } });
+      await prisma.attendancePolicy.deleteMany({
+        where: { id: { in: attendancePolicyIds } },
+      });
       await prisma.shift.deleteMany({ where: { id: { in: shiftIds } } });
       await prisma.auditLog.deleteMany({
         where: { actorId: { in: [staffUserId, employeeUserId] } },

@@ -233,6 +233,53 @@ describe('Audit and notifications foundation (e2e)', () => {
     expect((unread.body as NotificationBody).unreadCount).toBe(0);
   });
 
+  it('dismisses only an owned notification while preserving history', async () => {
+    await request(app.getHttpServer())
+      .patch(`/notifications/${otherNotificationId}/dismiss`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(404);
+
+    await request(app.getHttpServer())
+      .patch(`/notifications/${otherNotificationId}/dismiss`)
+      .set('Authorization', `Bearer ${limitedToken}`)
+      .expect(200)
+      .expect(
+        ({ body }: { body: { dismissedAt: string; isRead: boolean } }) => {
+          expect(body.dismissedAt).toBeTruthy();
+          expect(body.isRead).toBe(false);
+        },
+      );
+    await request(app.getHttpServer())
+      .patch(`/notifications/${otherNotificationId}/dismiss`)
+      .set('Authorization', `Bearer ${limitedToken}`)
+      .expect(200);
+
+    const visible = await request(app.getHttpServer())
+      .get('/notifications')
+      .set('Authorization', `Bearer ${limitedToken}`)
+      .expect(200);
+    expect((visible.body as NotificationBody).data).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: otherNotificationId }),
+      ]),
+    );
+    expect((visible.body as NotificationBody).unreadCount).toBe(0);
+
+    const history = await request(app.getHttpServer())
+      .get('/notifications?includeDismissed=true')
+      .set('Authorization', `Bearer ${limitedToken}`)
+      .expect(200);
+    expect((history.body as NotificationBody).data).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: otherNotificationId, isRead: false }),
+      ]),
+    );
+    await request(app.getHttpServer())
+      .get('/notifications?includeDismissed=invalid')
+      .set('Authorization', `Bearer ${limitedToken}`)
+      .expect(400);
+  });
+
   afterAll(async () => {
     await prisma.auditLog.deleteMany({ where: { action: auditAction } });
     await prisma.notification.deleteMany({

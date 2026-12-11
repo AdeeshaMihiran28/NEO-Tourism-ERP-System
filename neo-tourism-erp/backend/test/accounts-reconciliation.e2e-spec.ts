@@ -113,8 +113,20 @@ describe('Accounts payments and reconciliation (e2e)', () => {
     ids.financeUser = financeUser.id;
     ids.approverUser = approverUser.id;
     ids.salesUser = salesUser.id;
-    const exchangeRate = await prisma.exchangeRate.create({
-      data: {
+    const exchangeRate = await prisma.exchangeRate.upsert({
+      where: {
+        fromCurrency_toCurrency_effectiveDate: {
+          fromCurrency: 'GBP',
+          toCurrency: 'LKR',
+          effectiveDate: new Date('2026-01-02'),
+        },
+      },
+      update: {
+        rate: '400',
+        source: 'E2E fixture',
+        updatedById: financeUser.id,
+      },
+      create: {
         fromCurrency: 'GBP',
         toCurrency: 'LKR',
         rate: '400',
@@ -160,6 +172,7 @@ describe('Accounts payments and reconciliation (e2e)', () => {
     const booking = await prisma.booking.create({
       data: {
         folderNumber: `NT-2099-${String(suffix).slice(-6)}`,
+        folderNumberCanonical: `NT-2099-${String(suffix).slice(-6)}`,
         customerId: customer.id,
         leadId: lead.id,
         saleSubmissionId: sale.id,
@@ -266,6 +279,73 @@ describe('Accounts payments and reconciliation (e2e)', () => {
       .post('/passenger-payments/00000000-0000-4000-8000-000000000000/verify')
       .set('Authorization', `Bearer ${salesToken}`)
       .expect(403);
+  });
+
+  it('allows exactly one concurrent payment for each idempotency key', async () => {
+    const customerBody = {
+      amount: '1.00',
+      currency: 'GBP',
+      paymentMethod: 'CARD',
+      paymentReference: `CONCURRENT-IN-${suffix}`,
+      paymentDate: '2026-08-22',
+      idempotencyKey: `concurrent-customer-${suffix}`,
+    };
+    const customerResponses = await Promise.all([
+      request(app.getHttpServer())
+        .post(`/bookings/${bookingId}/passenger-payments`)
+        .set('Authorization', `Bearer ${financeToken}`)
+        .send(customerBody),
+      request(app.getHttpServer())
+        .post(`/bookings/${bookingId}/passenger-payments`)
+        .set('Authorization', `Bearer ${financeToken}`)
+        .send(customerBody),
+    ]);
+    expect(customerResponses.map(({ status }) => status).sort()).toEqual([
+      201, 409,
+    ]);
+    const customerPayment = customerResponses.find(
+      ({ status }) => status === 201,
+    )!;
+    await request(app.getHttpServer())
+      .post(
+        `/passenger-payments/${(customerPayment.body as { id: string }).id}/reverse`,
+      )
+      .set('Authorization', `Bearer ${financeToken}`)
+      .send({ reason: 'Concurrent idempotency fixture cleanup' })
+      .expect(201);
+
+    const supplierBody = {
+      bookingSupplierId: ids.bookingSupplier,
+      amount: '1.00',
+      currency: 'GBP',
+      paymentMethod: 'CARD',
+      paymentReference: `CONCURRENT-OUT-${suffix}`,
+      paymentDate: '2026-08-22',
+      idempotencyKey: `concurrent-supplier-${suffix}`,
+    };
+    const supplierResponses = await Promise.all([
+      request(app.getHttpServer())
+        .post(`/bookings/${bookingId}/supplier-payments`)
+        .set('Authorization', `Bearer ${financeToken}`)
+        .send(supplierBody),
+      request(app.getHttpServer())
+        .post(`/bookings/${bookingId}/supplier-payments`)
+        .set('Authorization', `Bearer ${financeToken}`)
+        .send(supplierBody),
+    ]);
+    expect(supplierResponses.map(({ status }) => status).sort()).toEqual([
+      201, 409,
+    ]);
+    const supplierPayment = supplierResponses.find(
+      ({ status }) => status === 201,
+    )!;
+    await request(app.getHttpServer())
+      .post(
+        `/supplier-payments/${(supplierPayment.body as { id: string }).id}/reverse`,
+      )
+      .set('Authorization', `Bearer ${financeToken}`)
+      .send({ reason: 'Concurrent idempotency fixture cleanup' })
+      .expect(201);
   });
 
   it('creates booking-linked invoices and safely allocates advances', async () => {
@@ -422,6 +502,10 @@ describe('Accounts payments and reconciliation (e2e)', () => {
     await request(app.getHttpServer())
       .post(`/passenger-payments/${passengerPaymentId}/verify`)
       .set('Authorization', `Bearer ${financeToken}`)
+      .expect(409);
+    await request(app.getHttpServer())
+      .post(`/passenger-payments/${passengerPaymentId}/verify`)
+      .set('Authorization', `Bearer ${approverToken}`)
       .expect(201)
       .expect((r) =>
         expect((r.body as { status: string }).status).toBe('VERIFIED'),
@@ -454,6 +538,10 @@ describe('Accounts payments and reconciliation (e2e)', () => {
     await request(app.getHttpServer())
       .post(`/supplier-payments/${supplierPaymentId}/verify`)
       .set('Authorization', `Bearer ${financeToken}`)
+      .expect(409);
+    await request(app.getHttpServer())
+      .post(`/supplier-payments/${supplierPaymentId}/verify`)
+      .set('Authorization', `Bearer ${approverToken}`)
       .expect(201)
       .expect((r) =>
         expect((r.body as { status: string }).status).toBe('VERIFIED'),

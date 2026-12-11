@@ -351,7 +351,31 @@ describe('HR launch requirements (e2e)', () => {
       .get('/hr/org-chart')
       .set('Authorization', `Bearer ${employeeToken}`)
       .expect(200);
-    expect(JSON.stringify(chart.body)).toContain(`HR-EMPLOYEE-${suffix}`);
+    const managerNode = (
+      chart.body as Array<{
+        id: string;
+        reports: Array<{ id: string }>;
+      }>
+    ).find(({ id }) => id === managerEmployeeId);
+    expect(managerNode?.reports).toContainEqual(
+      expect.objectContaining({ id: employeeId }),
+    );
+    const directory = await request(app.getHttpServer())
+      .get('/hr/directory')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .expect(200);
+    expect(
+      (directory.body as Array<{ id: string; manager: { id: string } }>).find(
+        ({ id }) => id === employeeId,
+      )?.manager.id,
+    ).toBe(managerEmployeeId);
+    const team = await request(app.getHttpServer())
+      .get('/hr/team')
+      .set('Authorization', `Bearer ${hrToken}`)
+      .expect(200);
+    expect(team.body).toContainEqual(
+      expect.objectContaining({ id: employeeId, managerId: managerEmployeeId }),
+    );
   });
 
   it('supports custom fields and all-or-nothing CSV validation', async () => {
@@ -558,11 +582,15 @@ describe('HR launch requirements (e2e)', () => {
       .set('Authorization', `Bearer ${hrToken}`)
       .send({ reason: 'Duplicate rejection' })
       .expect(409);
-    expect(
-      await prisma.auditLog.count({
-        where: { entityId: leave.body.id, action: 'LEAVE_MANAGER_REJECTED' },
-      }),
-    ).toBe(1);
+    const rejectionAudits = await prisma.auditLog.findMany({
+      where: { entityId: leave.body.id, action: 'LEAVE_MANAGER_REJECTED' },
+    });
+    expect(rejectionAudits).toHaveLength(1);
+    expect(rejectionAudits[0].newValues).toMatchObject({
+      status: 'REJECTED',
+      level: 'MANAGER',
+      reason: 'Insufficient staffing',
+    });
     expect(
       (
         await prisma.leaveBalance.findUniqueOrThrow({
@@ -677,6 +705,32 @@ describe('HR launch requirements (e2e)', () => {
           ),
         ).toBe(true),
       );
+  });
+
+  it('prevents an HR approver from reviewing their own leave', async () => {
+    const leave = await request(app.getHttpServer())
+      .post('/hr/leave')
+      .set('Authorization', `Bearer ${hrToken}`)
+      .send({
+        leaveType: 'UNPAID',
+        startDate: '2027-08-10',
+        endDate: '2027-08-10',
+        reason: 'Personal leave',
+      })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post(`/hr/leave/${leave.body.id}/hr-approve`)
+      .set('Authorization', `Bearer ${hrToken}`)
+      .send({})
+      .expect(403);
+    await request(app.getHttpServer())
+      .post(`/hr/leave/${leave.body.id}/hr-reject`)
+      .set('Authorization', `Bearer ${hrToken}`)
+      .send({ reason: 'Self review attempt' })
+      .expect(403);
+    await expect(
+      prisma.leaveRequest.findUniqueOrThrow({ where: { id: leave.body.id } }),
+    ).resolves.toMatchObject({ status: 'PENDING' });
   });
 
   it('rejects insufficient and cross-year leave and cancels pending leave safely', async () => {
@@ -873,16 +927,20 @@ describe('HR launch requirements (e2e)', () => {
     await request(app.getHttpServer())
       .get('/hr/me')
       .set('Authorization', `Bearer ${employeeToken}`)
-      .expect(200);
+      .expect(401);
     const users = await request(app.getHttpServer())
       .get('/users')
       .set('Authorization', `Bearer ${accessToken}`)
       .expect(200);
     expect(
-      (users.body as Array<{ id: string; accessMismatch: boolean }>).find(
-        ({ id }) => id === employeeUserId,
-      ),
-    ).toMatchObject({ accessMismatch: true });
+      (
+        users.body as Array<{
+          id: string;
+          isActive: boolean;
+          accessMismatch: boolean;
+        }>
+      ).find(({ id }) => id === employeeUserId),
+    ).toMatchObject({ isActive: false, accessMismatch: false });
     expect(
       await prisma.userRole.count({ where: { userId: employeeUserId } }),
     ).toBe(rolesBeforeOffboarding);
@@ -890,7 +948,7 @@ describe('HR launch requirements (e2e)', () => {
       prisma.auditLog.count({
         where: {
           entityId: employeeId,
-          action: 'ERP_ACCESS_DISABLE_REQUIRED',
+          action: 'ERP_ACCESS_DISABLED',
         },
       }),
     ).resolves.toBe(1);
@@ -951,6 +1009,34 @@ describe('HR launch requirements (e2e)', () => {
     expect(
       await prisma.userRole.count({ where: { userId: employeeUserId } }),
     ).toBe(rolesBeforeOffboarding);
+    await request(app.getHttpServer())
+      .patch(`/users/${employeeUserId}/status`)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ isActive: true })
+      .expect(409);
+    await request(app.getHttpServer())
+      .get('/users')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200)
+      .expect(({ body }) =>
+        expect(
+          (
+            body as Array<{
+              id: string;
+              isActive: boolean;
+              accessMismatch: boolean;
+            }>
+          ).find(({ id }) => id === employeeUserId),
+        ).toMatchObject({ isActive: false, accessMismatch: false }),
+      );
+    expect(
+      await prisma.userRole.count({ where: { userId: employeeUserId } }),
+    ).toBe(rolesBeforeOffboarding);
+    await request(app.getHttpServer())
+      .patch(`/users/${employeeUserId}/status`)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ isActive: false })
+      .expect(200);
     await expect(
       prisma.offboardingTask.count({
         where: {

@@ -164,6 +164,10 @@ describe('NEO PULSE command hub (e2e)', () => {
         orderBy: { createdAt: 'desc' },
       })
     ).id;
+    await prisma.lead.update({
+      where: { id: leadId },
+      data: { assignedUserId: sales.id },
+    });
     const baseDeal = {
       destination: 'Dubai',
       departureLocation: 'London',

@@ -14,8 +14,10 @@ describe('Accounting Phase 2 banking (e2e)', () => {
   const suffix = Date.now();
   const password = 'BankingTestPassword123!';
   const ids: Record<string, string> = {};
+  const originalWiseMode = process.env.WISE_MODE;
 
   beforeAll(async () => {
+    process.env.WISE_MODE = 'mock';
     const module = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
@@ -42,6 +44,7 @@ describe('Accounting Phase 2 banking (e2e)', () => {
       'bank.reconciliation.view',
       'bank.reconciliation.perform',
       'bank.reconciliation.finalize',
+      'integration.manage',
     ];
     const permissions = await prisma.permission.findMany({
       where: { code: { in: financeCodes } },
@@ -134,6 +137,7 @@ describe('Accounting Phase 2 banking (e2e)', () => {
     const booking = await prisma.booking.create({
       data: {
         folderNumber: `NT-2098-${String(suffix).slice(-6)}`,
+        folderNumberCanonical: `NT-2098-${String(suffix).slice(-6)}`,
         customerId: customer.id,
         leadId: lead.id,
         saleSubmissionId: sale.id,
@@ -220,6 +224,8 @@ describe('Accounting Phase 2 banking (e2e)', () => {
       where: { id: { in: [ids.financeRole, ids.salesRole] } },
     });
     await app.close();
+    if (originalWiseMode === undefined) delete process.env.WISE_MODE;
+    else process.env.WISE_MODE = originalWiseMode;
   });
 
   it('protects and creates masked company bank accounts', async () => {
@@ -255,6 +261,49 @@ describe('Accounting Phase 2 banking (e2e)', () => {
       ).toMatch(/^•••• /);
       expect(response.body).not.toHaveProperty('accountNumber');
     }
+  });
+
+  it('imports mock Wise rows once through the existing statement ledger', async () => {
+    await request(app.getHttpServer())
+      .patch('/integrations/wise')
+      .set('Authorization', `Bearer ${financeToken}`)
+      .send({ isEnabled: true })
+      .expect(200);
+    const statement = await request(app.getHttpServer())
+      .post('/banking/statements')
+      .set('Authorization', `Bearer ${financeToken}`)
+      .send({
+        companyBankAccountId: ids.bank2,
+        periodStart: '2026-10-01',
+        periodEnd: '2026-10-31',
+        openingBalance: '0',
+        closingBalance: '850',
+      })
+      .expect(201);
+    ids.wiseStatement = (statement.body as { id: string }).id;
+    await request(app.getHttpServer())
+      .post(`/integrations/wise/statements/${ids.wiseStatement}/sync`)
+      .set('Authorization', `Bearer ${salesToken}`)
+      .expect(403);
+    await request(app.getHttpServer())
+      .post(`/integrations/wise/statements/${ids.wiseStatement}/sync`)
+      .set('Authorization', `Bearer ${financeToken}`)
+      .expect(201)
+      .expect((response) =>
+        expect(response.body).toMatchObject({ imported: 2, duplicate: false }),
+      );
+    await request(app.getHttpServer())
+      .post(`/integrations/wise/statements/${ids.wiseStatement}/sync`)
+      .set('Authorization', `Bearer ${financeToken}`)
+      .expect(201)
+      .expect((response) =>
+        expect(response.body).toMatchObject({ imported: 0, duplicate: true }),
+      );
+    await request(app.getHttpServer())
+      .patch('/integrations/wise')
+      .set('Authorization', `Bearer ${financeToken}`)
+      .send({ isEnabled: false })
+      .expect(200);
   });
 
   it('links bank receipts and supplier payments exactly once with traceability', async () => {

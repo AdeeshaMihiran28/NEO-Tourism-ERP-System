@@ -29,8 +29,10 @@ describe('Authentication and RBAC flow (e2e)', () => {
   let adminToken: string;
   let departmentId: string;
   let roleId: string;
+  let privilegedTargetRoleId: string;
   let departmentViewPermissionId: string;
   let userId: string;
+  let technicalUserId: string;
   let userToken: string;
   const employeeIds: string[] = [];
 
@@ -87,10 +89,18 @@ describe('Authentication and RBAC flow (e2e)', () => {
   });
 
   it('rejects an invalid password', async () => {
-    await request(app.getHttpServer())
+    const invalidPassword = await request(app.getHttpServer())
       .post('/auth/login')
       .send({ email: adminEmail, password: 'InvalidPassword123!' })
       .expect(401);
+    const unknownAccount = await request(app.getHttpServer())
+      .post('/auth/login')
+      .send({
+        email: `unknown-${uniqueSuffix}@test.local`,
+        password: 'InvalidPassword123!',
+      })
+      .expect(401);
+    expect(unknownAccount.body.message).toBe(invalidPassword.body.message);
   });
 
   it('logs in the seeded administrator', async () => {
@@ -114,6 +124,13 @@ describe('Authentication and RBAC flow (e2e)', () => {
 
     expect(response.body).toMatchObject({ email: adminEmail });
     expect(response.body).not.toHaveProperty('passwordHash');
+
+    const [header, payload, signature] = adminToken.split('.');
+    const tamperedPayload = `${payload[0] === 'a' ? 'b' : 'a'}${payload.slice(1)}`;
+    await request(app.getHttpServer())
+      .get('/auth/me')
+      .set('Authorization', `Bearer ${header}.${tamperedPayload}.${signature}`)
+      .expect(401);
   });
 
   it('seeds role permissions required by the main workflow', async () => {
@@ -306,6 +323,44 @@ describe('Authentication and RBAC flow (e2e)', () => {
       select: { userId: true },
     });
     expect(linkedEmployee.userId).toBe(userId);
+    const actions = await prisma.auditLog.findMany({
+      where: {
+        entityId: userId,
+        action: {
+          in: ['USER_CREATED', 'USER_EMPLOYEE_LINKED', 'USER_ROLE_ASSIGNED'],
+        },
+      },
+      select: { action: true },
+    });
+    expect(actions.map(({ action }) => action).sort()).toEqual(
+      ['USER_CREATED', 'USER_EMPLOYEE_LINKED', 'USER_ROLE_ASSIGNED'].sort(),
+    );
+  });
+
+  it('lists a technical user without inventing an employee identity', async () => {
+    const response = await request(app.getHttpServer())
+      .post('/users')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        firstName: 'Technical',
+        lastName: 'Service Account',
+        email: `technical-${uniqueSuffix}@example.com`,
+        password: userPassword,
+        departmentId,
+        roleIds: [roleId],
+      })
+      .expect(201);
+    technicalUserId = (response.body as IdentifiedRecord).id;
+    await request(app.getHttpServer())
+      .get('/users')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200)
+      .expect(({ body }: { body: Array<Record<string, unknown>> }) => {
+        expect(body.find(({ id }) => id === technicalUserId)).toMatchObject({
+          employee: null,
+          email: `technical-${uniqueSuffix}@example.com`,
+        });
+      });
   });
 
   it('rejects a duplicate user email', async () => {
@@ -519,6 +574,17 @@ describe('Authentication and RBAC flow (e2e)', () => {
       .get('/users')
       .set('Authorization', `Bearer ${userToken}`)
       .expect(403);
+    for (const [path, body] of [
+      [`/users/${userId}`, { email: `forbidden-${userEmail}` }],
+      [`/users/${userId}/password`, { password: 'ForbiddenPassword123!' }],
+      [`/users/${userId}/roles`, { roleIds: [roleId] }],
+      [`/users/${userId}/status`, { isActive: false }],
+    ] as const)
+      await request(app.getHttpServer())
+        .patch(path)
+        .set('Authorization', `Bearer ${userToken}`)
+        .send(body)
+        .expect(403);
   });
 
   it('rejects role escalation and dangerous mass-assignment fields', async () => {
@@ -566,6 +632,26 @@ describe('Authentication and RBAC flow (e2e)', () => {
         ],
       })
       .expect(403);
+
+    const targetRole = await request(app.getHttpServer())
+      .post('/roles')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: `PRIVILEGED_TARGET_${uniqueSuffix}` })
+      .expect(201);
+    privilegedTargetRoleId = (targetRole.body as IdentifiedRecord).id;
+    await request(app.getHttpServer())
+      .put(`/roles/${privilegedTargetRoleId}/permissions`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        permissionIds: [departmentViewPermissionId, privilegedPermission.id],
+      })
+      .expect(200);
+    await request(app.getHttpServer())
+      .put(`/roles/${privilegedTargetRoleId}/permissions`)
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ permissionIds: [departmentViewPermissionId] })
+      .expect(403);
+
     await request(app.getHttpServer())
       .put(`/roles/${roleId}/permissions`)
       .set('Authorization', `Bearer ${adminToken}`)
@@ -682,8 +768,10 @@ describe('Authentication and RBAC flow (e2e)', () => {
   });
 
   afterAll(async () => {
-    if (userId) {
-      await prisma.user.deleteMany({ where: { id: userId } });
+    if (userId || technicalUserId) {
+      await prisma.user.deleteMany({
+        where: { id: { in: [userId, technicalUserId].filter(Boolean) } },
+      });
     }
     if (employeeIds.length) {
       await prisma.employeeAccessReview.deleteMany({
@@ -700,8 +788,12 @@ describe('Authentication and RBAC flow (e2e)', () => {
       });
       await prisma.employee.deleteMany({ where: { id: { in: employeeIds } } });
     }
-    if (roleId) {
-      await prisma.role.deleteMany({ where: { id: roleId } });
+    if (roleId || privilegedTargetRoleId) {
+      await prisma.role.deleteMany({
+        where: {
+          id: { in: [roleId, privilegedTargetRoleId].filter(Boolean) },
+        },
+      });
     }
     if (departmentId) {
       await prisma.department.deleteMany({ where: { id: departmentId } });

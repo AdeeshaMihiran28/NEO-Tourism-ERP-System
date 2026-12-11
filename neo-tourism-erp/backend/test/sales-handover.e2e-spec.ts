@@ -30,6 +30,8 @@ describe('Sale Made to Admin handover (e2e)', () => {
   let customerId: string;
   let leadId: string;
   let submissionId: string;
+  let supplierId: string;
+  let passengerId: string;
 
   const suffix = Date.now();
   const password = 'SaleHandoverTest123!';
@@ -60,7 +62,11 @@ describe('Sale Made to Admin handover (e2e)', () => {
       'sale.edit_own',
       'sale.submit',
     ];
-    const operationsCodes = ['admin.sale_queue.view', 'admin.sale.accept'];
+    const operationsCodes = [
+      'admin.sale_queue.view',
+      'admin.sale.claim',
+      'admin.sale.accept',
+    ];
     const permissions = await prisma.permission.findMany({
       where: { code: { in: [...salesCodes, ...operationsCodes] } },
     });
@@ -150,12 +156,20 @@ describe('Sale Made to Admin handover (e2e)', () => {
       },
     });
     customerId = customer.id;
+    const supplier = await prisma.supplier.create({
+      data: {
+        name: `Sale Handover Supplier ${suffix}`,
+        supplierType: 'AIRLINE',
+      },
+    });
+    supplierId = supplier.id;
     const lead = await prisma.lead.create({
       data: {
         customerId,
         assignedUserId: sales.id,
         assignedAt: new Date(),
         status: 'GOING_TO_BOOK',
+        source: 'Referral',
         destination: 'Maldives Package',
         travelDate: new Date('2026-10-15T00:00:00.000Z'),
         salesNotes: 'Honeymoon package discussed.',
@@ -163,6 +177,20 @@ describe('Sale Made to Admin handover (e2e)', () => {
       },
     });
     leadId = lead.id;
+    await prisma.leadActivity.create({
+      data: {
+        leadId,
+        userId: sales.id,
+        type: 'NOTE_ADDED',
+        description: 'Quotation recorded.',
+        metadata: {
+          kind: 'QUOTATION',
+          itinerary: 'Synthetic itinerary',
+          netFare: '1800.00',
+          quotedSellingFare: '2500.00',
+        },
+      },
+    });
   });
 
   afterAll(async () => {
@@ -173,6 +201,14 @@ describe('Sale Made to Admin handover (e2e)', () => {
       await prisma.auditLog.deleteMany({ where: { entityId: submissionId } });
       await prisma.saleSubmission.deleteMany({ where: { id: submissionId } });
     }
+    if (customerId) {
+      await prisma.passportDocument.deleteMany({
+        where: { customerPassenger: { customerId } },
+      });
+      await prisma.customerPassenger.deleteMany({ where: { customerId } });
+    }
+    if (supplierId)
+      await prisma.supplier.deleteMany({ where: { id: supplierId } });
     if (leadId) {
       await prisma.leadActivity.deleteMany({ where: { leadId } });
       await prisma.lead.deleteMany({ where: { id: leadId } });
@@ -182,6 +218,11 @@ describe('Sale Made to Admin handover (e2e)', () => {
     await prisma.notification.deleteMany({
       where: {
         userId: { in: [salesUserId, operationsUserId].filter(Boolean) },
+      },
+    });
+    await prisma.auditLog.deleteMany({
+      where: {
+        actorId: { in: [salesUserId, operationsUserId].filter(Boolean) },
       },
     });
     await prisma.user.deleteMany({
@@ -217,6 +258,8 @@ describe('Sale Made to Admin handover (e2e)', () => {
       customerId,
       status: 'DRAFT',
       destination: 'Maldives Package',
+      sellingPrice: '2500',
+      estimatedCostOfSale: '1800',
       submittedByUserId: salesUserId,
     });
     expect(body.customer).toMatchObject({
@@ -275,17 +318,85 @@ describe('Sale Made to Admin handover (e2e)', () => {
       .expect(400);
   });
 
+  it('links multiple structured passengers and protects them from another Sales user', async () => {
+    const first = await request(app.getHttpServer())
+      .post(`/sale-submissions/${submissionId}/passengers`)
+      .set('Authorization', `Bearer ${salesToken}`)
+      .send({
+        title: 'Mr',
+        firstName: 'John',
+        lastName: 'Smith',
+        passengerType: 'ADULT',
+        dateOfBirth: '1988-04-12',
+      })
+      .expect(201);
+    passengerId = (first.body as IdBody).id;
+    const reusable = await prisma.customerPassenger.create({
+      data: {
+        customerId,
+        title: 'Mrs',
+        firstName: 'Jane',
+        lastName: 'Smith',
+        passengerType: 'ADULT',
+        dateOfBirth: new Date('1990-03-01T00:00:00.000Z'),
+        nationality: 'GBR',
+        passportNumber: `P${String(suffix).slice(-8)}`,
+        passportExpiryDate: new Date('2030-03-01T00:00:00.000Z'),
+        verificationStatus: 'VERIFIED',
+        verifiedById: salesUserId,
+        verifiedAt: new Date(),
+      },
+    });
+    await request(app.getHttpServer())
+      .post(`/sale-submissions/${submissionId}/passengers`)
+      .set('Authorization', `Bearer ${salesToken}`)
+      .send({ customerPassengerId: reusable.id })
+      .expect(201);
+    await request(app.getHttpServer())
+      .get(`/sale-submissions/${submissionId}/passengers/available`)
+      .set('Authorization', `Bearer ${otherSalesToken}`)
+      .expect(403);
+    const card = await request(app.getHttpServer())
+      .get(`/sale-submissions/${submissionId}`)
+      .set('Authorization', `Bearer ${salesToken}`)
+      .expect(200);
+    expect((card.body as { passengers: unknown[] }).passengers).toHaveLength(2);
+  });
+
   it('completes the draft fields and lists it for the owning Sales user', async () => {
     await request(app.getHttpServer())
       .patch(`/sale-submissions/${submissionId}`)
       .set('Authorization', `Bearer ${salesToken}`)
       .send({
         sellingPrice: '2500.00',
+        estimatedCostOfSale: '1800.00',
         currency: 'gbp',
+        paymentType: 'DEPOSIT',
         paymentMethod: 'BANK_TRANSFER',
         paymentReference: 'BANK-REF-PRIVATE',
       })
       .expect(200);
+    await request(app.getHttpServer())
+      .post(`/sale-submissions/${submissionId}/products`)
+      .set('Authorization', `Bearer ${salesToken}`)
+      .send({
+        category: 'INTERNATIONAL_FLIGHT',
+        description: 'Return flights to Maldives',
+        supplierId,
+        estimatedSupplierCost: '1800.00',
+        passengerIds: [passengerId],
+      })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post(`/sale-submissions/${submissionId}/payments`)
+      .set('Authorization', `Bearer ${salesToken}`)
+      .send({
+        method: 'BANK_TRANSFER',
+        amount: '500.00',
+        paymentDate: '2026-09-01',
+        transactionReference: 'BANK-REF-PRIVATE',
+      })
+      .expect(201);
     const response = await request(app.getHttpServer())
       .get('/sale-submissions/my')
       .set('Authorization', `Bearer ${salesToken}`)
@@ -333,6 +444,11 @@ describe('Sale Made to Admin handover (e2e)', () => {
       .set('Authorization', `Bearer ${salesToken}`)
       .send({ destination: 'Changed after submission' })
       .expect(409);
+    await request(app.getHttpServer())
+      .patch(`/sale-submissions/${submissionId}/passengers/${passengerId}`)
+      .set('Authorization', `Bearer ${salesToken}`)
+      .send({ firstName: 'Changed after submission' })
+      .expect(409);
   });
 
   it('shows the submitted sale in the oldest-first Admin queue', async () => {
@@ -350,6 +466,10 @@ describe('Sale Made to Admin handover (e2e)', () => {
   });
 
   it('allows Admin to accept and notifies the Sales advisor', async () => {
+    await request(app.getHttpServer())
+      .post(`/admin/sales-queue/${submissionId}/claim`)
+      .set('Authorization', `Bearer ${operationsToken}`)
+      .expect(201);
     const response = await request(app.getHttpServer())
       .post(`/sale-submissions/${submissionId}/accept`)
       .set('Authorization', `Bearer ${operationsToken}`)
