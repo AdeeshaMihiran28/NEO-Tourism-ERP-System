@@ -7,6 +7,7 @@ import type { FormEvent } from "react";
 import { useAuth } from "@/components/auth-provider";
 import { FollowUpsSection } from "@/components/follow-ups-section";
 import { LeadQuotationsSection } from "@/components/lead-quotations-section";
+import { MetaConversationsSection } from "@/components/meta-conversations-section";
 import { ApiError, apiFetch } from "@/lib/api/client";
 import { customerTypeLabel } from "@/types/customer";
 import {
@@ -331,6 +332,7 @@ export default function LeadDetailPage({ params }: PageProps<"/leads/[id]">) {
 
           <LeadQuotationsSection leadId={id} activities={lead.activities} onChanged={load} />
           <FollowUpsSection leadId={id} onChanged={load} />
+          <MetaConversationsSection leadId={id} />
         </div>
 
         <div className="space-y-6">

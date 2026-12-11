@@ -6,6 +6,7 @@ import { useAuth } from "@/components/auth-provider";
 import { ApiError, apiFetch } from "@/lib/api/client";
 import type { BookingListResponse } from "@/types/booking";
 import type { SalePerson } from "@/types/sale";
+import { BookingFolderTools } from "@/components/booking-folder-tools";
 
 const inputClass = "rounded-xl border border-slate-300 px-3 py-2.5 text-sm";
 const initialFilters = {
@@ -17,6 +18,16 @@ const initialFilters = {
   milestone: "",
   dateFrom: "",
   dateTo: "",
+  passenger: "",
+  pnr: "",
+  supplierReference: "",
+  productCategory: "",
+  paymentStatus: "",
+  folderSource: "",
+  bookingDateFrom: "",
+  bookingDateTo: "",
+  sortBy: "createdAt",
+  sortOrder: "desc",
 };
 
 export default function BookingsPage() {
@@ -97,6 +108,7 @@ export default function BookingsPage() {
           Search, assign and manage operational booking folders.
         </p>
       </header>
+      <BookingFolderTools onCreated={() => void load(1, filters)} />
       <form
         onSubmit={search}
         className="mt-6 grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:grid-cols-4 xl:grid-cols-9"
@@ -159,15 +171,21 @@ export default function BookingsPage() {
           className={inputClass}
         >
           <option value="">All travel statuses</option>
-          {["PENDING", "UPCOMING", "IN_TRAVEL", "TRAVEL_COMPLETE", "CANCELLED"].map(
-            (status) => (
-              <option key={status}>{status}</option>
-            ),
-          )}
+          {[
+            "PENDING",
+            "UPCOMING",
+            "IN_TRAVEL",
+            "TRAVEL_COMPLETE",
+            "CANCELLED",
+          ].map((status) => (
+            <option key={status}>{status}</option>
+          ))}
         </select>
         <select
           value={filters.milestone}
-          onChange={(event) => setFilters({ ...filters, milestone: event.target.value })}
+          onChange={(event) =>
+            setFilters({ ...filters, milestone: event.target.value })
+          }
           className={inputClass}
         >
           <option value="">All lifecycle milestones</option>
@@ -180,7 +198,9 @@ export default function BookingsPage() {
             "TRAVEL_COMPLETE",
             "RECONCILED",
             "TRAVEL_COMPLETE_RECONCILED",
-          ].map((milestone) => <option key={milestone}>{milestone}</option>)}
+          ].map((milestone) => (
+            <option key={milestone}>{milestone}</option>
+          ))}
         </select>
         <input
           type="date"
@@ -200,6 +220,122 @@ export default function BookingsPage() {
           }
           className={inputClass}
         />
+        <details className="rounded-xl border border-slate-200 p-3 md:col-span-4 xl:col-span-8">
+          <summary className="cursor-pointer text-sm font-semibold text-slate-700">
+            Advanced filters
+          </summary>
+          <div className="mt-3 grid gap-3 md:grid-cols-3 xl:grid-cols-5">
+            <input
+              value={filters.passenger}
+              onChange={(event) =>
+                setFilters({ ...filters, passenger: event.target.value })
+              }
+              placeholder="Passenger name"
+              className={inputClass}
+            />
+            <input
+              value={filters.pnr}
+              onChange={(event) =>
+                setFilters({ ...filters, pnr: event.target.value })
+              }
+              placeholder="PNR"
+              className={inputClass}
+            />
+            <input
+              value={filters.supplierReference}
+              onChange={(event) =>
+                setFilters({
+                  ...filters,
+                  supplierReference: event.target.value,
+                })
+              }
+              placeholder="Supplier reference"
+              className={inputClass}
+            />
+            <select
+              value={filters.productCategory}
+              onChange={(event) =>
+                setFilters({ ...filters, productCategory: event.target.value })
+              }
+              className={inputClass}
+            >
+              <option value="">All product types</option>
+              {[
+                "INTERNATIONAL_FLIGHT",
+                "BUDGET_CARRIER",
+                "HOTEL",
+                "TRANSFER",
+                "TOUR",
+              ].map((value) => (
+                <option key={value}>{value}</option>
+              ))}
+            </select>
+            <select
+              value={filters.paymentStatus}
+              onChange={(event) =>
+                setFilters({ ...filters, paymentStatus: event.target.value })
+              }
+              className={inputClass}
+            >
+              <option value="">All payment statuses</option>
+              {["UNPAID", "PARTIAL", "PAID", "OVERPAID"].map((value) => (
+                <option key={value}>{value}</option>
+              ))}
+            </select>
+            <select
+              value={filters.folderSource}
+              onChange={(event) =>
+                setFilters({ ...filters, folderSource: event.target.value })
+              }
+              className={inputClass}
+            >
+              <option value="">All folder sources</option>
+              {["SALE_SUBMISSION", "MANUAL", "HISTORICAL"].map((value) => (
+                <option key={value}>{value}</option>
+              ))}
+            </select>
+            <input
+              type="date"
+              aria-label="Booking created from"
+              value={filters.bookingDateFrom}
+              onChange={(event) =>
+                setFilters({ ...filters, bookingDateFrom: event.target.value })
+              }
+              className={inputClass}
+            />
+            <input
+              type="date"
+              aria-label="Booking created to"
+              value={filters.bookingDateTo}
+              onChange={(event) =>
+                setFilters({ ...filters, bookingDateTo: event.target.value })
+              }
+              className={inputClass}
+            />
+            <select
+              value={filters.sortBy}
+              onChange={(event) =>
+                setFilters({ ...filters, sortBy: event.target.value })
+              }
+              className={inputClass}
+            >
+              <option value="createdAt">Created date</option>
+              <option value="updatedAt">Updated date</option>
+              <option value="folderNumber">Folder number</option>
+              <option value="travelStartDate">Travel date</option>
+            </select>
+            <select
+              value={filters.sortOrder}
+              onChange={(event) =>
+                setFilters({ ...filters, sortOrder: event.target.value })
+              }
+              className={inputClass}
+            >
+              <option value="desc">Descending</option>
+              <option value="asc">Ascending</option>
+            </select>
+          </div>
+        </details>
         <button className="rounded-xl bg-emerald-700 px-5 py-2.5 font-semibold text-white">
           Apply
         </button>
@@ -240,7 +376,7 @@ export default function BookingsPage() {
                 {result.data.map((booking) => {
                   const bookingTypes = [
                     ...new Set(
-                      booking.saleSubmission.products.map((product) =>
+                      (booking.saleSubmission?.products ?? []).map((product) =>
                         product.category.replaceAll("_", " "),
                       ),
                     ),
@@ -252,7 +388,8 @@ export default function BookingsPage() {
                       </td>
                       <td className="px-4 py-4">
                         <p className="font-semibold">
-                          {booking.customer.firstName} {booking.customer.lastName}
+                          {booking.customer.firstName}{" "}
+                          {booking.customer.lastName}
                         </p>
                         <p className="text-xs text-slate-500">
                           {booking.destination}
@@ -283,7 +420,7 @@ export default function BookingsPage() {
                       <td className="px-4 py-4">
                         <p>{bookingTypes || "—"}</p>
                         <p className="text-xs text-slate-500">
-                          {booking.saleSubmission.paymentType?.replaceAll(
+                          {booking.saleSubmission?.paymentType?.replaceAll(
                             "_",
                             " ",
                           ) ?? "Payment type not set"}
@@ -296,12 +433,17 @@ export default function BookingsPage() {
                         </p>
                         {!!booking._count?.productIssues && (
                           <p className="mt-1 text-xs font-semibold text-amber-700">
-                            {booking._count.productIssues} open product issue{booking._count.productIssues === 1 ? "" : "s"}
+                            {booking._count.productIssues} open product issue
+                            {booking._count.productIssues === 1 ? "" : "s"}
                           </p>
                         )}
                         {!!booking._count?.specialRequests && (
                           <p className="mt-1 text-xs font-semibold text-cyan-700">
-                            {booking._count.specialRequests} special request{booking._count.specialRequests === 1 ? "" : "s"} outstanding
+                            {booking._count.specialRequests} special request
+                            {booking._count.specialRequests === 1
+                              ? ""
+                              : "s"}{" "}
+                            outstanding
                           </p>
                         )}
                       </td>

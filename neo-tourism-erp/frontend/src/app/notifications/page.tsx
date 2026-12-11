@@ -4,6 +4,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api/client";
+import { notificationHref } from "@/lib/notification-href";
+import {
+  announceNotificationChange,
+  NOTIFICATION_SYNC_KEY,
+} from "@/lib/notification-sync";
 import type {
   NotificationItem,
   NotificationListResponse,
@@ -32,15 +37,21 @@ export default function NotificationsPage() {
   const [result, setResult] = useState<NotificationListResponse | null>(null);
   const [type, setType] = useState<"" | NotificationType>("");
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [showDismissed, setShowDismissed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   const load = useCallback(
-    async (selectedType: "" | NotificationType, onlyUnread: boolean) => {
+    async (
+      selectedType: "" | NotificationType,
+      onlyUnread: boolean,
+      includeDismissed: boolean,
+    ) => {
       setLoading(true);
       const query = new URLSearchParams({ limit: "50" });
       if (selectedType) query.set("type", selectedType);
       if (onlyUnread) query.set("isRead", "false");
+      if (includeDismissed) query.set("includeDismissed", "true");
       try {
         const response = await apiFetch<NotificationListResponse>(
           `/notifications?${query.toString()}`,
@@ -61,8 +72,17 @@ export default function NotificationsPage() {
   );
 
   useEffect(() => {
-    void Promise.resolve().then(() => load("", false));
+    void Promise.resolve().then(() => load("", false, false));
   }, [load]);
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === NOTIFICATION_SYNC_KEY)
+        void load(type, unreadOnly, showDismissed);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [load, type, unreadOnly, showDismissed]);
 
   async function markRead(notification: NotificationItem) {
     if (notification.isRead) return;
@@ -83,7 +103,7 @@ export default function NotificationsPage() {
             }
           : current,
       );
-      window.dispatchEvent(new Event("neo-notifications-changed"));
+      announceNotificationChange();
     } catch (caught) {
       setError(
         caught instanceof ApiError
@@ -109,12 +129,28 @@ export default function NotificationsPage() {
             }
           : current,
       );
-      window.dispatchEvent(new Event("neo-notifications-changed"));
+      announceNotificationChange();
     } catch (caught) {
       setError(
         caught instanceof ApiError
           ? caught.message
           : "Unable to update notifications.",
+      );
+    }
+  }
+
+  async function dismiss(notification: NotificationItem) {
+    try {
+      await apiFetch(`/notifications/${notification.id}/dismiss`, {
+        method: "PATCH",
+      });
+      await load(type, unreadOnly, showDismissed);
+      announceNotificationChange();
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError
+          ? caught.message
+          : "Unable to dismiss notification.",
       );
     }
   }
@@ -158,7 +194,7 @@ export default function NotificationsPage() {
           onChange={(event) => {
             const value = event.target.value as "" | NotificationType;
             setType(value);
-            void load(value, unreadOnly);
+            void load(value, unreadOnly, showDismissed);
           }}
           className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
         >
@@ -174,10 +210,21 @@ export default function NotificationsPage() {
             checked={unreadOnly}
             onChange={(event) => {
               setUnreadOnly(event.target.checked);
-              void load(type, event.target.checked);
+              void load(type, event.target.checked, showDismissed);
             }}
           />
           Unread only
+        </label>
+        <label className="flex items-center gap-2 rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-700">
+          <input
+            type="checkbox"
+            checked={showDismissed}
+            onChange={(event) => {
+              setShowDismissed(event.target.checked);
+              void load(type, unreadOnly, event.target.checked);
+            }}
+          />
+          Show dismissed
         </label>
       </div>
 
@@ -207,12 +254,17 @@ export default function NotificationsPage() {
                 tabIndex={href ? 0 : undefined}
                 onClick={
                   href
-                    ? () => void openNotification(notification, href)
+                    ? (event) => {
+                        if ((event.target as Element).closest("button, a"))
+                          return;
+                        void openNotification(notification, href);
+                      }
                     : undefined
                 }
                 onKeyDown={
                   href
                     ? (event) => {
+                        if (event.target !== event.currentTarget) return;
                         if (event.key === "Enter" || event.key === " ") {
                           event.preventDefault();
                           void openNotification(notification, href);
@@ -241,6 +293,20 @@ export default function NotificationsPage() {
                       {notification.message}
                     </p>
                     <div className="mt-3 flex flex-wrap gap-4 text-xs font-semibold">
+                      {notification.dismissedAt ? (
+                        <span className="text-slate-500">Dismissed</span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void dismiss(notification);
+                          }}
+                          className="text-slate-600 hover:text-slate-950"
+                        >
+                          Dismiss
+                        </button>
+                      )}
                       {!notification.isRead && (
                         <button
                           type="button"
@@ -314,64 +380,4 @@ export default function NotificationsPage() {
       </section>
     </div>
   );
-}
-
-function notificationHref(notification: NotificationItem): string | null {
-  const id = notification.entityId;
-  switch (notification.entityType) {
-    case "Lead":
-      return id ? `/leads/${id}` : "/leads/live";
-    case "SaleSubmission":
-      return id
-        ? notification.type === "NEW_SALE"
-          ? `/admin/sales/${id}`
-          : `/sales/submissions/${id}`
-        : "/sales/submissions";
-    case "Booking":
-      return id ? `/bookings/${id}` : "/bookings";
-    case "DepositApproval":
-      return "/management/deposits";
-    case "DepositRequest":
-      return "/sales/deposits";
-    case "LeaveRequest":
-      return "/hr/leave";
-    case "Employee":
-      return id ? `/hr/employees/${id}` : "/hr/employees";
-    case "EmployeeDocument":
-      return "/hr/documents";
-    case "OnboardingTask":
-      return "/hr/onboarding";
-    case "OffboardingTask":
-      return "/hr/offboarding";
-    case "EmployeeAccessReview":
-      return "/hr/overview";
-    case "User":
-      return "/it/users";
-    case "ITTicket":
-      return "/it/tickets";
-    case "AccessRequest":
-      return "/it/access-requests";
-    case "ITAsset":
-      return "/it/assets";
-    case "Reconciliation":
-      return "/accounts/reconciliation";
-    case "ReconciliationDiscrepancy":
-      return "/accounts/discrepancies";
-    case "MarketingDeal":
-      return id ? `/marketing/deals/${id}` : "/marketing/deals";
-    case "MarketingContent":
-      return id ? `/marketing/content/${id}` : "/marketing/content";
-    case "MarketingCampaign":
-      return id ? `/marketing/campaigns/${id}` : "/marketing";
-    case "MarketingSalesSignal":
-      return "/sales/marketing-signals";
-    case "MarketingOpportunity":
-      return "/marketing/radar";
-    case "NeoTrioIdea":
-      return "/marketing/neotrio/ideas";
-    case "NeoTrioProduction":
-      return "/marketing/neotrio/production";
-    default:
-      return null;
-  }
 }

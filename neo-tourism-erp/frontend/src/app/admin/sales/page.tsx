@@ -4,12 +4,19 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/components/auth-provider";
 import { ApiError, apiFetch } from "@/lib/api/client";
-import { saleStatusLabel, type SaleSubmissionListResponse } from "@/types/sale";
+import {
+  saleStatusLabel,
+  type SalePerson,
+  type SaleSubmissionListResponse,
+} from "@/types/sale";
 
 export default function AdminSalesQueuePage() {
   const { hasPermission } = useAuth();
   const [result, setResult] = useState<SaleSubmissionListResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [assignees, setAssignees] = useState<SalePerson[]>([]);
+  const [reassignTo, setReassignTo] = useState<Record<string, string>>({});
+  const [savingId, setSavingId] = useState("");
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
@@ -36,8 +43,56 @@ export default function AdminSalesQueuePage() {
       void Promise.resolve().then(() => setLoading(false));
       return;
     }
-    void Promise.resolve().then(load);
+    void Promise.resolve().then(() =>
+      Promise.all([
+        load(),
+        hasPermission("admin.sale.reassign")
+          ? apiFetch<SalePerson[]>("/admin/sales-queue/assignees")
+              .then(setAssignees)
+              .catch(() => setAssignees([]))
+          : Promise.resolve(),
+      ]),
+    );
   }, [hasPermission, load]);
+
+  async function claim(id: string) {
+    setSavingId(id);
+    try {
+      await apiFetch(`/admin/sales-queue/${id}/claim`, { method: "POST" });
+      await load();
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError
+          ? caught.message
+          : "Unable to claim Payment Card.",
+      );
+    } finally {
+      setSavingId("");
+    }
+  }
+
+  async function reassign(id: string) {
+    const newAdminOwnerId = reassignTo[id];
+    if (!newAdminOwnerId) return;
+    const reason = window.prompt("Reason for reassignment:");
+    if (!reason?.trim()) return;
+    setSavingId(id);
+    try {
+      await apiFetch(`/admin/sales-queue/${id}/reassign`, {
+        method: "POST",
+        body: JSON.stringify({ newAdminOwnerId, reason: reason.trim() }),
+      });
+      await load();
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError
+          ? caught.message
+          : "Unable to reassign Payment Card.",
+      );
+    } finally {
+      setSavingId("");
+    }
+  }
 
   if (!hasPermission("admin.sale_queue.view"))
     return (
@@ -89,6 +144,7 @@ export default function AdminSalesQueuePage() {
                     "Travel Dates",
                     "Booking Type",
                     "Payment Type",
+                    "Processing Admin",
                     "Status",
                     "Submitted",
                     "Action",
@@ -138,6 +194,59 @@ export default function AdminSalesQueuePage() {
                       <td className="px-4 py-4">{bookingTypes || "—"}</td>
                       <td className="whitespace-nowrap px-4 py-4">
                         {item.paymentType?.replaceAll("_", " ") ?? "—"}
+                      </td>
+                      <td className="min-w-52 px-4 py-4">
+                        <p className="text-sm font-semibold">
+                          {item.adminOwner
+                            ? `${item.adminOwner.firstName} ${item.adminOwner.lastName}`
+                            : "Unclaimed"}
+                        </p>
+                        {!item.adminOwner &&
+                          hasPermission("admin.sale.claim") && (
+                            <button
+                              disabled={savingId === item.id}
+                              onClick={() => void claim(item.id)}
+                              className="mt-2 rounded-lg bg-cyan-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                            >
+                              Claim
+                            </button>
+                          )}
+                        {item.adminOwner &&
+                          hasPermission("admin.sale.reassign") &&
+                          assignees.length > 0 && (
+                            <div className="mt-2 flex gap-2">
+                              <select
+                                value={reassignTo[item.id] ?? ""}
+                                onChange={(event) =>
+                                  setReassignTo({
+                                    ...reassignTo,
+                                    [item.id]: event.target.value,
+                                  })
+                                }
+                                className="max-w-36 rounded border border-slate-300 px-2 py-1 text-xs"
+                              >
+                                <option value="">Reassign to</option>
+                                {assignees
+                                  .filter(
+                                    (person) => person.id !== item.adminOwnerId,
+                                  )
+                                  .map((person) => (
+                                    <option key={person.id} value={person.id}>
+                                      {person.firstName} {person.lastName}
+                                    </option>
+                                  ))}
+                              </select>
+                              <button
+                                disabled={
+                                  !reassignTo[item.id] || savingId === item.id
+                                }
+                                onClick={() => void reassign(item.id)}
+                                className="rounded border border-cyan-300 px-2 py-1 text-xs font-semibold text-cyan-800 disabled:opacity-50"
+                              >
+                                Save
+                              </button>
+                            </div>
+                          )}
                       </td>
                       <td className="px-4 py-4">
                         {saleStatusLabel(item.status)}

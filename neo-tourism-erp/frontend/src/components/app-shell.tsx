@@ -7,6 +7,7 @@ import { apiFetch } from "@/lib/api/client";
 import type { LeadListResponse } from "@/types/lead";
 import { useAuth } from "./auth-provider";
 import { AttendanceControl } from "./attendance-control";
+import { ErpFloatingWidget } from "./erp-floating-widget";
 import { NotificationBell } from "./notification-bell";
 import { ThemeToggle } from "./theme-toggle";
 
@@ -134,6 +135,18 @@ export function AppShell({
               )}
             >
               Overview
+            </Link>
+            <Link
+              href="/neo-connect"
+              className={navClass(pathname.startsWith("/neo-connect"))}
+            >
+              Neo Connect
+            </Link>
+            <Link
+              href="/neo-mail"
+              className={navClass(pathname.startsWith("/neo-mail"))}
+            >
+              Neo Mail
             </Link>
             {hasPermission("dashboard.management.view") && (
               <Link
@@ -291,6 +304,7 @@ export function AppShell({
           {children}
         </main>
       </div>
+      <ErpFloatingWidget />
     </>
   );
 }
