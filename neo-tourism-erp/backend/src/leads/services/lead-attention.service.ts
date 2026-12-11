@@ -18,9 +18,19 @@ export const ACTIVE_LEAD_STATUSES: LeadStatus[] = [
   LeadStatus.FOLLOW_UP,
   LeadStatus.CALLBACK,
   LeadStatus.GOING_TO_BOOK,
+  LeadStatus.TRAVEL_IN_FUTURE,
 ];
 
-export const ATTENTION_INACTIVITY_MS = 3 * 24 * 60 * 60 * 1000;
+const configuredInactivityHours = Number(
+  process.env.LEAD_ATTENTION_INACTIVITY_HOURS ?? 72,
+);
+export const ATTENTION_INACTIVITY_MS =
+  (Number.isFinite(configuredInactivityHours) && configuredInactivityHours > 0
+    ? configuredInactivityHours
+    : 72) *
+  60 *
+  60 *
+  1000;
 
 type DatabaseClient = Prisma.TransactionClient | PrismaService;
 
@@ -124,7 +134,7 @@ export class LeadAttentionService {
             title: 'Lead Requires Attention',
             message: hasUnresolvedMissedCallback
               ? `${lead.customer.firstName} ${lead.customer.lastName} has a missed callback.`
-              : `${lead.customer.firstName} ${lead.customer.lastName} has had no meaningful follow-up for 3 days.`,
+              : `${lead.customer.firstName} ${lead.customer.lastName} has had no meaningful follow-up for ${Math.round(ATTENTION_INACTIVITY_MS / 3600000)} hours.`,
             entityType: 'Lead',
             entityId: leadId,
             metadata: { reason },

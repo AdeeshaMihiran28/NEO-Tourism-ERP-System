@@ -10,12 +10,22 @@ export class UpdateLeadDto {
   @IsOptional()
   @IsString()
   @IsNotEmpty()
+  @MaxLength(100)
+  source?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
   @MaxLength(150)
   destination?: string;
 
   @IsOptional()
   @IsDateString({ strict: true })
   travelDate?: string;
+
+  @IsOptional()
+  @IsDateString({ strict: true })
+  travelEndDate?: string;
 
   @IsOptional()
   @IsString()

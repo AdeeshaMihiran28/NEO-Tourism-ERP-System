@@ -167,8 +167,16 @@ export class FollowUpsService {
           leadId: existing.leadId,
           userId: user.id,
           type: LeadActivityType.FOLLOW_UP_UPDATED,
-          description: 'Follow-up updated.',
-          metadata: { followUpId: id },
+          description:
+            scheduledAt &&
+            scheduledAt.getTime() !== existing.scheduledAt.getTime()
+              ? 'Follow-up rescheduled.'
+              : 'Follow-up updated.',
+          metadata: {
+            followUpId: id,
+            oldScheduledAt: existing.scheduledAt.toISOString(),
+            newScheduledAt: followUp.scheduledAt.toISOString(),
+          },
         },
       });
       await this.refreshNextAction(existing.leadId, new Date(), transaction);

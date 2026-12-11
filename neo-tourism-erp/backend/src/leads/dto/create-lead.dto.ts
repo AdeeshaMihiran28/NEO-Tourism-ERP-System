@@ -24,8 +24,16 @@ export class CreateLeadDto {
   destination?: string;
 
   @IsOptional()
+  @IsDateString()
+  receivedAt?: string;
+
+  @IsOptional()
   @IsDateString({ strict: true })
   travelDate?: string;
+
+  @IsOptional()
+  @IsDateString({ strict: true })
+  travelEndDate?: string;
 
   @IsOptional()
   @IsString()

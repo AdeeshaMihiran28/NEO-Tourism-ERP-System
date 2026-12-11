@@ -17,7 +17,9 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { CreateLeadNoteDto } from './dto/create-lead-note.dto';
 import type { CreateLeadDto } from './dto/create-lead.dto';
+import type { CreateQuotationDto } from './dto/create-quotation.dto';
 import type { LeadQueryDto } from './dto/lead-query.dto';
+import type { LeadUpdatesQueryDto } from './dto/lead-updates-query.dto';
 import type { UpdateLeadStatusDto } from './dto/update-lead-status.dto';
 import type { UpdateLeadDto } from './dto/update-lead.dto';
 import type { ReassignLeadDto } from './dto/reassign-lead.dto';
@@ -29,6 +31,7 @@ const customerSummarySelect = {
   lastName: true,
   email: true,
   phone: true,
+  secondaryPhone: true,
   customerType: true,
 } satisfies Prisma.CustomerSelect;
 
@@ -43,6 +46,15 @@ const leadListInclude = {
   customer: { select: customerSummarySelect },
   assignedUser: { select: agentSelect },
 } satisfies Prisma.LeadInclude;
+
+const pipelineStatuses = [
+  LeadStatus.HANDLING,
+  LeadStatus.QUOTING,
+  LeadStatus.FOLLOW_UP,
+  LeadStatus.CALLBACK,
+  LeadStatus.GOING_TO_BOOK,
+  LeadStatus.TRAVEL_IN_FUTURE,
+];
 
 @Injectable()
 export class LeadsService {
@@ -65,12 +77,18 @@ export class LeadsService {
       });
       if (!customer) throw new NotFoundException('Customer not found.');
 
+      const travelDate = this.parseDate(dto.travelDate);
+      const travelEndDate = this.parseDate(dto.travelEndDate);
+      this.assertTravelDates(travelDate, travelEndDate);
+
       const lead = await transaction.lead.create({
         data: {
           customerId: dto.customerId,
           source: dto.source?.trim(),
           destination: dto.destination?.trim(),
-          travelDate: this.parseDate(dto.travelDate),
+          receivedAt: dto.receivedAt ? new Date(dto.receivedAt) : new Date(),
+          travelDate,
+          travelEndDate,
           summary: dto.summary?.trim(),
           createdById: actorId,
         },
@@ -102,17 +120,56 @@ export class LeadsService {
 
   findLive(query: LeadQueryDto) {
     return this.findPage(
-      { status: LeadStatus.NEW, assignedUserId: null },
+      {
+        ...this.buildFilters(query, false),
+        status: LeadStatus.NEW,
+        assignedUserId: null,
+      },
       query,
-      [{ createdAt: 'asc' }, { id: 'asc' }],
+      [
+        { receivedAt: { sort: 'asc', nulls: 'last' } },
+        { createdAt: 'asc' },
+        { id: 'asc' },
+      ],
     );
   }
 
   findMine(query: LeadQueryDto, actorId: string) {
-    return this.findPage(
-      { assignedUserId: actorId, ...this.buildFilters(query, false) },
-      query,
-    );
+    const filters = this.buildFilters(query, false);
+    if (!query.status) filters.status = { in: pipelineStatuses };
+    return this.findPage({ assignedUserId: actorId, ...filters }, query);
+  }
+
+  async findUpdates(query: LeadUpdatesQueryDto) {
+    const cursor = new Date();
+    const changed = await this.prisma.lead.findFirst({
+      where: {
+        updatedAt: { gt: new Date(query.since), lte: cursor },
+      },
+      select: { id: true },
+      orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }],
+    });
+    return { changed: Boolean(changed), cursor: cursor.toISOString() };
+  }
+
+  findAssignableUsers() {
+    return this.prisma.user.findMany({
+      where: {
+        isActive: true,
+        department: { name: 'Sales' },
+        roles: {
+          some: {
+            role: {
+              permissions: {
+                some: { permission: { code: 'lead.view' } },
+              },
+            },
+          },
+        },
+      },
+      select: { id: true, firstName: true, lastName: true, email: true },
+      orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }, { id: 'asc' }],
+    });
   }
 
   findAll(query: LeadQueryDto) {
@@ -148,6 +205,22 @@ export class LeadsService {
         saleSubmission: {
           select: { id: true, status: true, submittedAt: true },
         },
+        booking: {
+          select: { id: true, _count: { select: { passengers: true } } },
+        },
+        callLogs: {
+          select: {
+            id: true,
+            direction: true,
+            phoneNumber: true,
+            startedAt: true,
+            answeredAt: true,
+            endedAt: true,
+            status: true,
+            user: { select: agentSelect },
+          },
+          orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+        },
       },
     });
     if (!lead) throw new NotFoundException('Lead not found.');
@@ -167,7 +240,7 @@ export class LeadsService {
         data: {
           assignedUserId: actorId,
           assignedAt: now,
-          status: LeadStatus.HANDLING,
+          status: LeadStatus.FOLLOW_UP,
           lastMeaningfulActivityAt: now,
         },
       });
@@ -190,7 +263,7 @@ export class LeadsService {
           leadId: id,
           userId: actorId,
           type: LeadActivityType.LEAD_ASSIGNED,
-          description: 'Lead claimed and assigned.',
+          description: 'Lead claimed, assigned, and moved to Following Up.',
           metadata: { oldAssignedUserId: null, newAssignedUserId: actorId },
         },
       });
@@ -204,7 +277,7 @@ export class LeadsService {
           newValues: {
             assignedUserId: actorId,
             assignedAt: now.toISOString(),
-            status: LeadStatus.HANDLING,
+            status: LeadStatus.FOLLOW_UP,
           },
           requestMetadata,
         },
@@ -237,14 +310,28 @@ export class LeadsService {
       if (!existing) throw new NotFoundException('Lead not found.');
       this.assertCanAccess(existing, user);
 
+      const travelDate =
+        dto.travelDate !== undefined
+          ? this.parseDate(dto.travelDate)
+          : (existing.travelDate ?? undefined);
+      const travelEndDate =
+        dto.travelEndDate !== undefined
+          ? this.parseDate(dto.travelEndDate)
+          : (existing.travelEndDate ?? undefined);
+      this.assertTravelDates(travelDate, travelEndDate);
+
       const lead = await transaction.lead.update({
         where: { id },
         data: {
+          ...(dto.source !== undefined && { source: dto.source.trim() }),
           ...(dto.destination !== undefined && {
             destination: dto.destination.trim(),
           }),
           ...(dto.travelDate !== undefined && {
-            travelDate: this.parseDate(dto.travelDate),
+            travelDate,
+          }),
+          ...(dto.travelEndDate !== undefined && {
+            travelEndDate,
           }),
           ...(dto.summary !== undefined && { summary: dto.summary.trim() }),
           ...(dto.salesNotes !== undefined && {
@@ -290,6 +377,19 @@ export class LeadsService {
       const existing = await transaction.lead.findUnique({ where: { id } });
       if (!existing) throw new NotFoundException('Lead not found.');
       this.assertCanAccess(existing, user);
+      if (existing.status === LeadStatus.NEW) {
+        throw new ConflictException(
+          'Pending leads must be claimed before their status can change.',
+        );
+      }
+      if (existing.status === LeadStatus.SALE_MADE) {
+        throw new ConflictException(
+          'Sale Done status is managed by the Sales Submission workflow.',
+        );
+      }
+      if (existing.status === dto.status) {
+        throw new ConflictException('Lead already has this status.');
+      }
 
       const now = new Date();
       const lead = await transaction.lead.update({
@@ -373,6 +473,64 @@ export class LeadsService {
     });
   }
 
+  async createQuotation(
+    id: string,
+    dto: CreateQuotationDto,
+    user: AuthenticatedUser,
+    requestMetadata?: RequestMetadata,
+  ) {
+    return this.prisma.$transaction(async (transaction) => {
+      const lead = await transaction.lead.findUnique({ where: { id } });
+      if (!lead) throw new NotFoundException('Lead not found.');
+      this.assertCanAccess(lead, user);
+      if (!lead.assignedUserId) {
+        throw new ConflictException(
+          'Lead must be assigned before recording a quotation.',
+        );
+      }
+
+      const now = new Date();
+      const metadata = {
+        kind: 'QUOTATION',
+        itinerary: dto.itinerary.trim(),
+        netFare: dto.netFare,
+        quotedSellingFare: dto.quotedSellingFare,
+        notes: dto.notes?.trim() ?? null,
+      };
+      const activity = await transaction.leadActivity.create({
+        data: {
+          leadId: id,
+          userId: user.id,
+          type: LeadActivityType.NOTE_ADDED,
+          description: 'Quotation recorded.',
+          metadata,
+        },
+        include: { user: { select: agentSelect } },
+      });
+      await transaction.lead.update({
+        where: { id },
+        data: { lastMeaningfulActivityAt: now },
+      });
+      await this.auditService.log(
+        {
+          actorUserId: user.id,
+          entityType: 'Lead',
+          entityId: id,
+          action: 'QUOTATION_CREATED',
+          newValues: { activityId: activity.id, ...metadata },
+          requestMetadata,
+        },
+        transaction,
+      );
+      await this.attentionService.clearAttentionWhenResolved(
+        id,
+        now,
+        transaction,
+      );
+      return activity;
+    });
+  }
+
   async reassign(
     id: string,
     dto: ReassignLeadDto,
@@ -387,24 +545,33 @@ export class LeadsService {
         },
       });
       if (!existing) throw new NotFoundException('Lead not found.');
-      if (!existing.isAttentionRequired) {
-        throw new ConflictException('Only attention leads can be reassigned.');
-      }
       if (existing.assignedUserId === dto.newAssignedUserId) {
         throw new ConflictException('Lead is already assigned to this user.');
       }
-      const newOwner = await transaction.user.findUnique({
-        where: { id: dto.newAssignedUserId },
+      const newOwner = await transaction.user.findFirst({
+        where: {
+          id: dto.newAssignedUserId,
+          isActive: true,
+          department: { name: 'Sales' },
+          roles: {
+            some: {
+              role: {
+                permissions: {
+                  some: { permission: { code: 'lead.view' } },
+                },
+              },
+            },
+          },
+        },
         select: {
           id: true,
           firstName: true,
           lastName: true,
           email: true,
-          isActive: true,
         },
       });
-      if (!newOwner || !newOwner.isActive) {
-        throw new NotFoundException('Active replacement user not found.');
+      if (!newOwner) {
+        throw new NotFoundException('Eligible Sales Agent not found.');
       }
 
       const now = new Date();
@@ -522,6 +689,7 @@ export class LeadsService {
     if (terms.length) {
       where.AND = terms.map((term) => ({
         OR: [
+          ...(/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(term) ? [{ id: term }] : []),
           { destination: { contains: term, mode: 'insensitive' } },
           { summary: { contains: term, mode: 'insensitive' } },
           { customer: { firstName: { contains: term, mode: 'insensitive' } } },
@@ -548,6 +716,14 @@ export class LeadsService {
     return value ? new Date(`${value}T00:00:00.000Z`) : undefined;
   }
 
+  private assertTravelDates(start?: Date, end?: Date) {
+    if (start && end && end < start) {
+      throw new ConflictException(
+        'Requested travel end date cannot be before the start date.',
+      );
+    }
+  }
+
   private leadSnapshot(
     lead: Pick<
       Lead,
@@ -558,7 +734,9 @@ export class LeadsService {
       | 'status'
       | 'source'
       | 'destination'
+      | 'receivedAt'
       | 'travelDate'
+      | 'travelEndDate'
       | 'summary'
       | 'salesNotes'
       | 'nextActionAt'
@@ -576,7 +754,9 @@ export class LeadsService {
       status: lead.status,
       source: lead.source,
       destination: lead.destination,
+      receivedAt: lead.receivedAt?.toISOString() ?? null,
       travelDate: lead.travelDate?.toISOString() ?? null,
+      travelEndDate: lead.travelEndDate?.toISOString() ?? null,
       summary: lead.summary,
       salesNotes: lead.salesNotes,
       nextActionAt: lead.nextActionAt?.toISOString() ?? null,

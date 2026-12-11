@@ -19,7 +19,9 @@ import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { getRequestMetadata } from '../common/request-metadata';
 import { CreateLeadNoteDto } from './dto/create-lead-note.dto';
 import { CreateLeadDto } from './dto/create-lead.dto';
+import { CreateQuotationDto } from './dto/create-quotation.dto';
 import { LeadQueryDto } from './dto/lead-query.dto';
+import { LeadUpdatesQueryDto } from './dto/lead-updates-query.dto';
 import { ReassignLeadDto } from './dto/reassign-lead.dto';
 import { UpdateLeadStatusDto } from './dto/update-lead-status.dto';
 import { UpdateLeadDto } from './dto/update-lead.dto';
@@ -59,6 +61,12 @@ export class LeadsController {
     return this.leadsService.findMine(query, user.id);
   }
 
+  @Get('updates')
+  @Permissions('lead.view')
+  findUpdates(@Query() query: LeadUpdatesQueryDto) {
+    return this.leadsService.findUpdates(query);
+  }
+
   @Get('attention')
   @Permissions('lead.attention.view')
   findAttention(
@@ -66,6 +74,12 @@ export class LeadsController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.leadsService.findAttention(query, user);
+  }
+
+  @Get('assignees')
+  @Permissions('lead.reassign')
+  findAssignableUsers() {
+    return this.leadsService.findAssignableUsers();
   }
 
   @Get()
@@ -139,6 +153,22 @@ export class LeadsController {
     @Req() request: Request,
   ) {
     return this.leadsService.createNote(
+      id,
+      dto,
+      user,
+      getRequestMetadata(request),
+    );
+  }
+
+  @Post(':id/quotations')
+  @Permissions('lead.edit')
+  createQuotation(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: CreateQuotationDto,
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() request: Request,
+  ) {
+    return this.leadsService.createQuotation(
       id,
       dto,
       user,
