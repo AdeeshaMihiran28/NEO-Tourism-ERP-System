@@ -15,7 +15,11 @@ export type ContentCard = {
   createdBy: { id: string; firstName: string; lastName: string };
   campaign: { id: string; campaignCode: string; name: string } | null;
   deal: { id: string; dealCode: string; title: string } | null;
-  currentVersion: { id: string; versionNumber: number } | null;
+  currentVersion: {
+    id: string;
+    versionNumber: number;
+    selectedChannels: string[];
+  } | null;
 };
 export type ContentBoard = Record<
   "IDEA" | "CREATING" | "REVIEW" | "READY" | "LIVE",
@@ -23,12 +27,16 @@ export type ContentBoard = Record<
 >;
 export type ContentVersion = {
   id: string;
+  assetId: string | null;
   versionNumber: number;
   fileName: string | null;
   fileType: string | null;
   fileSize: number | null;
   storageKey: string | null;
   caption: string | null;
+  facebookCaption: string | null;
+  instagramCaption: string | null;
+  selectedChannels: string[];
   copyText: string | null;
   notes: string | null;
   createdAt: string;
@@ -49,6 +57,10 @@ export type ContentDetail = ContentCard & {
     scheduledAt: string | null;
     publishedAt: string | null;
     externalReference: string | null;
+    mode: "MANUAL_UNVERIFIED" | "MOCK";
+    mockScenario: string | null;
+    attemptCount: number;
+    lastError: string | null;
   }>;
   versions: ContentVersion[];
   approvals: Array<{

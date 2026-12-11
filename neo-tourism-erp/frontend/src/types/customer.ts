@@ -11,6 +11,7 @@ export interface CustomerListItem {
   firstName: string;
   lastName: string;
   email: string | null;
+  secondaryEmail: string | null;
   phone: string | null;
   secondaryPhone: string | null;
   dateOfBirth: string | null;
@@ -105,6 +106,7 @@ export interface CustomerInput {
   firstName: string;
   lastName: string;
   email?: string;
+  secondaryEmail?: string | null;
   phone?: string;
   secondaryPhone?: string | null;
   dateOfBirth?: string;

@@ -66,6 +66,7 @@ export interface NotificationItem {
   metadata: unknown;
   isRead: boolean;
   readAt: string | null;
+  dismissedAt: string | null;
   createdAt: string;
 }
 
