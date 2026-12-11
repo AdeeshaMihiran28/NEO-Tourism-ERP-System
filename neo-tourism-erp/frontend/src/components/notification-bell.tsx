@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api/client";
+import { NOTIFICATION_SYNC_KEY } from "@/lib/notification-sync";
 import type { NotificationListResponse } from "@/types/notification";
 
 export function NotificationBell() {
@@ -22,10 +23,15 @@ export function NotificationBell() {
   useEffect(() => {
     void Promise.resolve().then(loadUnreadCount);
     const interval = window.setInterval(() => void loadUnreadCount(), 30000);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === NOTIFICATION_SYNC_KEY) void loadUnreadCount();
+    };
     window.addEventListener("neo-notifications-changed", loadUnreadCount);
+    window.addEventListener("storage", onStorage);
     return () => {
       window.clearInterval(interval);
       window.removeEventListener("neo-notifications-changed", loadUnreadCount);
+      window.removeEventListener("storage", onStorage);
     };
   }, [loadUnreadCount]);
 

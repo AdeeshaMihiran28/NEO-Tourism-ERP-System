@@ -16,6 +16,9 @@ import type {
 import { BookingFinanceWorkspace } from "./booking-finance-workspace";
 import { BookingLifecyclePanel } from "./booking-lifecycle-panel";
 import { BookingSupportWorkspace } from "./booking-support-workspace";
+import { AdminPcReplySection } from "./admin-pc-reply-section";
+import { PnrConverter } from "./pnr-converter";
+import { BookingConfirmationSection } from "./booking-confirmation-section";
 
 interface UserOption {
   id: string;
@@ -217,8 +220,19 @@ export function BookingWorkspace({ id }: { id: string }) {
             FOLDER {booking.folderNumber}
           </h1>
           <p className="mt-2 text-sm text-slate-600">
-            {hasPermission("customer.view") ? <Link href={`/customers/${booking.customer.id}`} className="font-semibold hover:text-cyan-700">{booking.customer.firstName} {booking.customer.lastName}</Link> : <>{booking.customer.firstName} {booking.customer.lastName}</>} ·{" "}
-            {booking.destination}
+            {hasPermission("customer.view") ? (
+              <Link
+                href={`/customers/${booking.customer.id}`}
+                className="font-semibold hover:text-cyan-700"
+              >
+                {booking.customer.firstName} {booking.customer.lastName}
+              </Link>
+            ) : (
+              <>
+                {booking.customer.firstName} {booking.customer.lastName}
+              </>
+            )}{" "}
+            · {booking.destination}
           </p>
         </div>
         <Link
@@ -271,7 +285,7 @@ export function BookingWorkspace({ id }: { id: string }) {
               "Booking Type",
               [
                 ...new Set(
-                  booking.saleSubmission.products.map((product) =>
+                  (booking.saleSubmission?.products ?? []).map((product) =>
                     product.category.replaceAll("_", " "),
                   ),
                 ),
@@ -279,12 +293,9 @@ export function BookingWorkspace({ id }: { id: string }) {
             ],
             [
               "Payment Type",
-              booking.saleSubmission.paymentType?.replaceAll("_", " ") ?? "—",
+              booking.saleSubmission?.paymentType?.replaceAll("_", " ") ?? "—",
             ],
-            [
-              "Created",
-              new Date(booking.createdAt).toLocaleString("en-GB"),
-            ],
+            ["Created", new Date(booking.createdAt).toLocaleString("en-GB")],
             [
               "Selling Price",
               booking.sellingPrice
@@ -445,142 +456,187 @@ export function BookingWorkspace({ id }: { id: string }) {
         <BookingLifecyclePanel booking={booking} onChanged={load} />
       )}
 
+      {hasPermission("pnr.convert") && (
+        <PnrConverter
+          target={{
+            kind: "booking",
+            bookingId: id,
+            suppliers: booking.suppliers
+              .filter((supplier) =>
+                ["INTERNATIONAL_FLIGHT", "BUDGET_CARRIER"].includes(
+                  supplier.category ?? "",
+                ),
+              )
+              .map((supplier) => ({
+                id: supplier.id,
+                label:
+                  supplier.description ||
+                  supplier.serviceType ||
+                  supplier.supplier.name,
+              })),
+          }}
+          canApply={hasPermission("pnr.apply_booking")}
+          onApplied={load}
+        />
+      )}
+
       {hasPermission("finance.view") && (
         <BookingFinanceWorkspace booking={booking} onChanged={load} />
       )}
 
-      <div className="mt-6">
-        <Section
-          title="Original Sales Payment Card"
-          count={booking.saleSubmission.products.length}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-4 text-sm">
-            <div>
-              <p className="font-semibold">
-                Submitted information is read-only in Operations
-              </p>
-              <p className="mt-1 text-slate-600">
-                {booking.saleSubmission.salesNotes || "No Sales notes."}
-              </p>
-              {booking.saleSubmission.passengerInformation && (
+      {hasPermission("admin.pc_reply.view") && (
+        <AdminPcReplySection bookingId={id} />
+      )}
+
+      {hasPermission("booking_confirmation.view") && (
+        <BookingConfirmationSection booking={booking} />
+      )}
+
+      {booking.saleSubmission && (
+        <div className="mt-6">
+          <Section
+            title="Original Sales Payment Card"
+            count={booking.saleSubmission.products.length}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-4 text-sm">
+              <div>
+                <p className="font-semibold">
+                  Submitted information is read-only in Operations
+                </p>
                 <p className="mt-1 text-slate-600">
-                  Passenger information: {booking.saleSubmission.passengerInformation}
+                  {booking.saleSubmission.salesNotes || "No Sales notes."}
                 </p>
+                {booking.saleSubmission.passengerInformation && (
+                  <p className="mt-1 text-slate-600">
+                    Passenger information:{" "}
+                    {booking.saleSubmission.passengerInformation}
+                  </p>
+                )}
+              </div>
+              {canOpenPaymentCard && (
+                <Link
+                  href={`/admin/sales/${booking.saleSubmissionId}`}
+                  className="rounded-lg border border-emerald-300 bg-white px-3 py-2 font-semibold text-emerald-700"
+                >
+                  Open complete Payment Card
+                </Link>
               )}
             </div>
-            {canOpenPaymentCard && (
-              <Link
-                href={`/admin/sales/${booking.saleSubmissionId}`}
-                className="rounded-lg border border-emerald-300 bg-white px-3 py-2 font-semibold text-emerald-700"
-              >
-                Open complete Payment Card
-              </Link>
-            )}
-          </div>
-          <div className="grid gap-3 lg:grid-cols-2">
-            {booking.saleSubmission.products.map((product) => (
-              <article
-                key={product.id}
-                className="rounded-xl border border-slate-200 p-4"
-              >
-                <p className="text-xs font-bold uppercase text-cyan-700">
-                  {product.category.replaceAll("_", " ")}
-                </p>
-                <p className="mt-1 font-semibold">{product.description}</p>
-                <p className="mt-1 text-sm text-slate-600">
-                  Supplier: {product.supplier?.name ?? "Not assigned"} · Estimated
-                  cost: {booking.currency} {product.estimatedSupplierCost ?? "—"}
-                </p>
-                {product.pnrText && (
-                  <pre className="mt-3 whitespace-pre-wrap rounded-lg bg-slate-950 p-3 text-xs text-slate-100">
-                    {product.pnrText}
-                  </pre>
-                )}
-                {product.notes && (
-                  <p className="mt-3 text-sm text-slate-600">{product.notes}</p>
-                )}
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {product.references.map((item) => (
-                    <span
-                      key={item.id}
-                      className="rounded-full bg-slate-100 px-2.5 py-1 text-xs"
-                    >
-                      {item.type.replaceAll("_", " ")}: {item.value}
-                    </span>
-                  ))}
-                  {product.attachments.map((attachment) =>
-                    canOpenPaymentCard ? (
-                      <button
-                        key={attachment.id}
-                        type="button"
-                        onClick={() =>
-                          void viewSalesAttachment(product.id, attachment.id)
-                        }
-                        className="rounded-full bg-cyan-50 px-2.5 py-1 text-xs font-semibold text-cyan-700"
-                      >
-                        {attachment.fileName}
-                      </button>
-                    ) : (
-                      <span
-                        key={attachment.id}
-                        className="rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-500"
-                      >
-                        Protected attachment
-                      </span>
-                    ),
+            <div className="grid gap-3 lg:grid-cols-2">
+              {booking.saleSubmission.products.map((product) => (
+                <article
+                  key={product.id}
+                  className="rounded-xl border border-slate-200 p-4"
+                >
+                  <p className="text-xs font-bold uppercase text-cyan-700">
+                    {product.category.replaceAll("_", " ")}
+                  </p>
+                  <p className="mt-1 font-semibold">{product.description}</p>
+                  <p className="mt-1 text-sm text-slate-600">
+                    Supplier: {product.supplier?.name ?? "Not assigned"} ·
+                    Estimated cost: {booking.currency}{" "}
+                    {product.estimatedSupplierCost ?? "—"}
+                  </p>
+                  {product.pnrText && (
+                    <pre className="mt-3 whitespace-pre-wrap rounded-lg bg-slate-950 p-3 text-xs text-slate-100">
+                      {product.pnrText}
+                    </pre>
                   )}
-                </div>
-              </article>
-            ))}
-          </div>
-          <div className="grid gap-3 rounded-xl bg-slate-50 p-4 text-sm sm:grid-cols-3">
-            <p>
-              Initial payment: {booking.currency}{" "}
-              {booking.saleSubmission.initialPaymentAmount ?? "—"}
-            </p>
-            <p>
-              Balance date:{" "}
-              {booking.saleSubmission.finalBalancePaymentDate
-                ? new Date(
-                    booking.saleSubmission.finalBalancePaymentDate,
-                  ).toLocaleDateString("en-GB")
-                : "—"}
-            </p>
-            <p>
-              Arrangement: {booking.saleSubmission.paymentArrangementNotes ?? "—"}
-            </p>
-          </div>
-          <div className="grid gap-3 text-sm lg:grid-cols-2">
-            <div>
-              <p className="font-semibold">Recorded payment entries</p>
-              {booking.saleSubmission.paymentEntries.length ? (
-                booking.saleSubmission.paymentEntries.map((payment) => (
-                  <p key={payment.id} className="mt-1 text-slate-600">
-                    {payment.method.replaceAll("_", " ")} · {booking.currency}{" "}
-                    {payment.amount} ·{" "}
-                    {new Date(payment.paymentDate).toLocaleDateString("en-GB")}
-                  </p>
-                ))
-              ) : (
-                <p className="mt-1 text-slate-500">No recorded entries.</p>
-              )}
+                  {product.notes && (
+                    <p className="mt-3 text-sm text-slate-600">
+                      {product.notes}
+                    </p>
+                  )}
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {product.references.map((item) => (
+                      <span
+                        key={item.id}
+                        className="rounded-full bg-slate-100 px-2.5 py-1 text-xs"
+                      >
+                        {item.type.replaceAll("_", " ")}: {item.value}
+                      </span>
+                    ))}
+                    {product.attachments.map((attachment) =>
+                      canOpenPaymentCard ? (
+                        <button
+                          key={attachment.id}
+                          type="button"
+                          onClick={() =>
+                            void viewSalesAttachment(product.id, attachment.id)
+                          }
+                          className="rounded-full bg-cyan-50 px-2.5 py-1 text-xs font-semibold text-cyan-700"
+                        >
+                          {attachment.fileName}
+                        </button>
+                      ) : (
+                        <span
+                          key={attachment.id}
+                          className="rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-500"
+                        >
+                          Protected attachment
+                        </span>
+                      ),
+                    )}
+                  </div>
+                </article>
+              ))}
             </div>
-            <div>
-              <p className="font-semibold">Planned installments</p>
-              {booking.saleSubmission.installments.length ? (
-                booking.saleSubmission.installments.map((installment) => (
-                  <p key={installment.id} className="mt-1 text-slate-600">
-                    {booking.currency} {installment.amount} · due{" "}
-                    {new Date(installment.dueDate).toLocaleDateString("en-GB")}
-                  </p>
-                ))
-              ) : (
-                <p className="mt-1 text-slate-500">No planned installments.</p>
-              )}
+            <div className="grid gap-3 rounded-xl bg-slate-50 p-4 text-sm sm:grid-cols-3">
+              <p>
+                Initial payment: {booking.currency}{" "}
+                {booking.saleSubmission.initialPaymentAmount ?? "—"}
+              </p>
+              <p>
+                Balance date:{" "}
+                {booking.saleSubmission.finalBalancePaymentDate
+                  ? new Date(
+                      booking.saleSubmission.finalBalancePaymentDate,
+                    ).toLocaleDateString("en-GB")
+                  : "—"}
+              </p>
+              <p>
+                Arrangement:{" "}
+                {booking.saleSubmission.paymentArrangementNotes ?? "—"}
+              </p>
             </div>
-          </div>
-        </Section>
-      </div>
+            <div className="grid gap-3 text-sm lg:grid-cols-2">
+              <div>
+                <p className="font-semibold">Recorded payment entries</p>
+                {booking.saleSubmission.paymentEntries.length ? (
+                  booking.saleSubmission.paymentEntries.map((payment) => (
+                    <p key={payment.id} className="mt-1 text-slate-600">
+                      {payment.method.replaceAll("_", " ")} · {booking.currency}{" "}
+                      {payment.amount} ·{" "}
+                      {new Date(payment.paymentDate).toLocaleDateString(
+                        "en-GB",
+                      )}
+                    </p>
+                  ))
+                ) : (
+                  <p className="mt-1 text-slate-500">No recorded entries.</p>
+                )}
+              </div>
+              <div>
+                <p className="font-semibold">Planned installments</p>
+                {booking.saleSubmission.installments.length ? (
+                  booking.saleSubmission.installments.map((installment) => (
+                    <p key={installment.id} className="mt-1 text-slate-600">
+                      {booking.currency} {installment.amount} · due{" "}
+                      {new Date(installment.dueDate).toLocaleDateString(
+                        "en-GB",
+                      )}
+                    </p>
+                  ))
+                ) : (
+                  <p className="mt-1 text-slate-500">
+                    No planned installments.
+                  </p>
+                )}
+              </div>
+            </div>
+          </Section>
+        </div>
+      )}
 
       <div className="mt-6 grid gap-6 xl:grid-cols-2">
         <Section title="Passengers" count={booking.passengers.length}>
@@ -753,14 +809,18 @@ export function BookingWorkspace({ id }: { id: string }) {
           )}
         </Section>
 
-        <Section title="Operational Products & Suppliers" count={booking.suppliers.length}>
+        <Section
+          title="Operational Products & Suppliers"
+          count={booking.suppliers.length}
+        >
           {booking.suppliers.map((s) => (
             <article key={s.id} className="rounded-xl bg-slate-50 p-4">
               <p className="font-semibold">
                 {s.supplier.name} · {s.serviceType}
               </p>
               <p className="mt-1 text-sm">
-                {s.category?.replaceAll("_", " ") ?? "Product"}: {s.description ?? "No description"}
+                {s.category?.replaceAll("_", " ") ?? "Product"}:{" "}
+                {s.description ?? "No description"}
               </p>
               <p className="mt-1 text-sm text-slate-600">
                 {s.supplierReference ?? "No reference"} ·{" "}
@@ -770,12 +830,21 @@ export function BookingWorkspace({ id }: { id: string }) {
                   : ""}
               </p>
               <p className="mt-1 text-xs text-slate-500">
-                Service: {s.serviceStartDate ? new Date(s.serviceStartDate).toLocaleDateString("en-GB") : "—"}
-                {s.serviceEndDate ? ` – ${new Date(s.serviceEndDate).toLocaleDateString("en-GB")}` : ""}
+                Service:{" "}
+                {s.serviceStartDate
+                  ? new Date(s.serviceStartDate).toLocaleDateString("en-GB")
+                  : "—"}
+                {s.serviceEndDate
+                  ? ` – ${new Date(s.serviceEndDate).toLocaleDateString("en-GB")}`
+                  : ""}
                 {` · Estimated: ${s.currency ?? booking.currency} ${s.estimatedSupplierCost ?? "—"}`}
-                {s.sourceSaleProductId ? " · Linked to submitted product" : " · Added by Operations"}
+                {s.sourceSaleProductId
+                  ? " · Linked to submitted product"
+                  : " · Added by Operations"}
               </p>
-              {s.notes && <p className="mt-2 text-sm text-slate-700">{s.notes}</p>}
+              {s.notes && (
+                <p className="mt-2 text-sm text-slate-700">{s.notes}</p>
+              )}
               {hasPermission("booking.manage_suppliers") &&
                 closedEditAllowed && (
                   <>
@@ -1028,7 +1097,8 @@ export function BookingWorkspace({ id }: { id: string }) {
               <p className="mt-1 font-mono font-semibold">{r.reference}</p>
               {r.bookingSupplier && (
                 <p className="mt-1 text-xs text-slate-500">
-                  Product: {r.bookingSupplier.description ?? "Operational product"}
+                  Product:{" "}
+                  {r.bookingSupplier.description ?? "Operational product"}
                 </p>
               )}
             </article>
@@ -1041,8 +1111,7 @@ export function BookingWorkspace({ id }: { id: string }) {
                   `/bookings/${id}/references`,
                   {
                     ...reference,
-                    bookingSupplierId:
-                      reference.bookingSupplierId || undefined,
+                    bookingSupplierId: reference.bookingSupplierId || undefined,
                   },
                   "Reference added.",
                   () =>
@@ -1088,7 +1157,8 @@ export function BookingWorkspace({ id }: { id: string }) {
                 <option value="">Booking-level reference</option>
                 {booking.suppliers.map((product) => (
                   <option key={product.id} value={product.id}>
-                    {product.description || product.serviceType} — {product.supplier.name}
+                    {product.description || product.serviceType} —{" "}
+                    {product.supplier.name}
                   </option>
                 ))}
               </select>
@@ -1325,20 +1395,27 @@ function PassengerEditor({
         }}
         className="mt-3 grid gap-2 sm:grid-cols-2"
       >
-        {(["firstName", "lastName", "nationality", "passportNumber", "email", "phone"] as const).map(
-          (field) => (
-            <input
-              key={field}
-              required={field === "firstName" || field === "lastName"}
-              value={fields[field]}
-              onChange={(event) =>
-                setFields({ ...fields, [field]: event.target.value })
-              }
-              placeholder={field.replace(/([A-Z])/g, " $1")}
-              className={inputClass}
-            />
-          ),
-        )}
+        {(
+          [
+            "firstName",
+            "lastName",
+            "nationality",
+            "passportNumber",
+            "email",
+            "phone",
+          ] as const
+        ).map((field) => (
+          <input
+            key={field}
+            required={field === "firstName" || field === "lastName"}
+            value={fields[field]}
+            onChange={(event) =>
+              setFields({ ...fields, [field]: event.target.value })
+            }
+            placeholder={field.replace(/([A-Z])/g, " $1")}
+            className={inputClass}
+          />
+        ))}
         <input
           type="date"
           value={fields.dateOfBirth}
@@ -1440,59 +1517,176 @@ function ProductLifecycleControls({
         }}
         className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]"
       >
-        <select value={status} onChange={(e) => setStatus(e.target.value as BookingProductStatus)} className={inputClass}>
-          {productStatuses.map((value) => <option key={value}>{value}</option>)}
+        <select
+          value={status}
+          onChange={(e) => setStatus(e.target.value as BookingProductStatus)}
+          className={inputClass}
+        >
+          {productStatuses.map((value) => (
+            <option key={value}>{value}</option>
+          ))}
         </select>
-        <input value={statusNotes} onChange={(e) => setStatusNotes(e.target.value)} placeholder="Status note" className={inputClass} />
-        <button className="mt-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-sm font-semibold text-white">Update Status</button>
+        <input
+          value={statusNotes}
+          onChange={(e) => setStatusNotes(e.target.value)}
+          placeholder="Status note"
+          className={inputClass}
+        />
+        <button className="mt-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-sm font-semibold text-white">
+          Update Status
+        </button>
       </form>
       {product.issues.map((item) => (
-        <div key={item.id} className={`rounded-xl border p-3 text-sm ${item.status === "OPEN" ? "border-amber-300 bg-amber-50" : "border-emerald-200 bg-emerald-50"}`}>
+        <div
+          key={item.id}
+          className={`rounded-xl border p-3 text-sm ${item.status === "OPEN" ? "border-amber-300 bg-amber-50" : "border-emerald-200 bg-emerald-50"}`}
+        >
           <div className="flex flex-wrap justify-between gap-2">
-            <strong>{item.type.replaceAll("_", " ")} · {item.status}</strong>
+            <strong>
+              {item.type.replaceAll("_", " ")} · {item.status}
+            </strong>
             <span>{new Date(item.createdAt).toLocaleString("en-GB")}</span>
           </div>
           <p className="mt-1">{item.reason}</p>
-          {item.originalDetails && <p className="mt-1"><b>Original:</b> {item.originalDetails}</p>}
-          {item.revisedDetails && <p><b>Revised:</b> {item.revisedDetails}</p>}
-          {item.notes && <p><b>Notes:</b> {item.notes}</p>}
-          {item.followUps.map((note) => <p key={note.id} className="mt-1 text-slate-600">Follow-up: {note.content}</p>)}
+          {item.originalDetails && (
+            <p className="mt-1">
+              <b>Original:</b> {item.originalDetails}
+            </p>
+          )}
+          {item.revisedDetails && (
+            <p>
+              <b>Revised:</b> {item.revisedDetails}
+            </p>
+          )}
+          {item.notes && (
+            <p>
+              <b>Notes:</b> {item.notes}
+            </p>
+          )}
+          {item.followUps.map((note) => (
+            <p key={note.id} className="mt-1 text-slate-600">
+              Follow-up: {note.content}
+            </p>
+          ))}
           {item.status === "OPEN" && (
             <div className="mt-2 flex gap-2">
-              <button type="button" className="rounded-lg border px-3 py-1" onClick={() => {
-                const content = window.prompt("Follow-up note");
-                if (content?.trim()) void onAction(`/bookings/${bookingId}/issues/${item.id}/notes`, "POST", { content: content.trim() }, "Follow-up recorded.");
-              }}>Add Follow-up</button>
-              <button type="button" className="rounded-lg bg-emerald-700 px-3 py-1 text-white" onClick={() => {
-                const notes = window.prompt("Resolution notes (optional)");
-                if (notes !== null) void onAction(`/bookings/${bookingId}/issues/${item.id}/resolve`, "POST", { notes: notes.trim() || undefined }, "Issue resolved.");
-              }}>Resolve</button>
+              <button
+                type="button"
+                className="rounded-lg border px-3 py-1"
+                onClick={() => {
+                  const content = window.prompt("Follow-up note");
+                  if (content?.trim())
+                    void onAction(
+                      `/bookings/${bookingId}/issues/${item.id}/notes`,
+                      "POST",
+                      { content: content.trim() },
+                      "Follow-up recorded.",
+                    );
+                }}
+              >
+                Add Follow-up
+              </button>
+              <button
+                type="button"
+                className="rounded-lg bg-emerald-700 px-3 py-1 text-white"
+                onClick={() => {
+                  const notes = window.prompt("Resolution notes (optional)");
+                  if (notes !== null)
+                    void onAction(
+                      `/bookings/${bookingId}/issues/${item.id}/resolve`,
+                      "POST",
+                      { notes: notes.trim() || undefined },
+                      "Issue resolved.",
+                    );
+                }}
+              >
+                Resolve
+              </button>
             </div>
           )}
         </div>
       ))}
       <details className="rounded-xl border p-3">
-        <summary className="cursor-pointer text-sm font-semibold text-amber-800">Record product issue or schedule change</summary>
-        <form onSubmit={async (event) => {
-          event.preventDefault();
-          const saved = await onAction(`/bookings/${bookingId}/products/${product.id}/issues`, "POST", {
-            ...issue,
-            originalDetails: issue.originalDetails || undefined,
-            revisedDetails: issue.revisedDetails || undefined,
-            notes: issue.notes || undefined,
-          }, "Product issue recorded.");
-          if (saved) setIssue({ type: "SCHEDULE_CHANGE", originalDetails: "", revisedDetails: "", reason: "", notes: "" });
-        }} className="mt-3 grid gap-2 sm:grid-cols-2">
-          <select value={issue.type} onChange={(e) => setIssue({ ...issue, type: e.target.value as BookingProductIssueType })} className={inputClass}>
-            {productIssueTypes.map((value) => <option key={value}>{value}</option>)}
+        <summary className="cursor-pointer text-sm font-semibold text-amber-800">
+          Record product issue or schedule change
+        </summary>
+        <form
+          onSubmit={async (event) => {
+            event.preventDefault();
+            const saved = await onAction(
+              `/bookings/${bookingId}/products/${product.id}/issues`,
+              "POST",
+              {
+                ...issue,
+                originalDetails: issue.originalDetails || undefined,
+                revisedDetails: issue.revisedDetails || undefined,
+                notes: issue.notes || undefined,
+              },
+              "Product issue recorded.",
+            );
+            if (saved)
+              setIssue({
+                type: "SCHEDULE_CHANGE",
+                originalDetails: "",
+                revisedDetails: "",
+                reason: "",
+                notes: "",
+              });
+          }}
+          className="mt-3 grid gap-2 sm:grid-cols-2"
+        >
+          <select
+            value={issue.type}
+            onChange={(e) =>
+              setIssue({
+                ...issue,
+                type: e.target.value as BookingProductIssueType,
+              })
+            }
+            className={inputClass}
+          >
+            {productIssueTypes.map((value) => (
+              <option key={value}>{value}</option>
+            ))}
           </select>
-          <input required value={issue.reason} onChange={(e) => setIssue({ ...issue, reason: e.target.value })} placeholder="Reason / outstanding requirement" className={inputClass} />
-          {issue.type === "SCHEDULE_CHANGE" && <>
-            <textarea required value={issue.originalDetails} onChange={(e) => setIssue({ ...issue, originalDetails: e.target.value })} placeholder="Original details" className={inputClass} />
-            <textarea required value={issue.revisedDetails} onChange={(e) => setIssue({ ...issue, revisedDetails: e.target.value })} placeholder="Revised details" className={inputClass} />
-          </>}
-          <textarea value={issue.notes} onChange={(e) => setIssue({ ...issue, notes: e.target.value })} placeholder="Notes" className={`${inputClass} sm:col-span-2`} />
-          <button className="rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white">Record Issue</button>
+          <input
+            required
+            value={issue.reason}
+            onChange={(e) => setIssue({ ...issue, reason: e.target.value })}
+            placeholder="Reason / outstanding requirement"
+            className={inputClass}
+          />
+          {issue.type === "SCHEDULE_CHANGE" && (
+            <>
+              <textarea
+                required
+                value={issue.originalDetails}
+                onChange={(e) =>
+                  setIssue({ ...issue, originalDetails: e.target.value })
+                }
+                placeholder="Original details"
+                className={inputClass}
+              />
+              <textarea
+                required
+                value={issue.revisedDetails}
+                onChange={(e) =>
+                  setIssue({ ...issue, revisedDetails: e.target.value })
+                }
+                placeholder="Revised details"
+                className={inputClass}
+              />
+            </>
+          )}
+          <textarea
+            value={issue.notes}
+            onChange={(e) => setIssue({ ...issue, notes: e.target.value })}
+            placeholder="Notes"
+            className={`${inputClass} sm:col-span-2`}
+          />
+          <button className="rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white">
+            Record Issue
+          </button>
         </form>
       </details>
     </div>

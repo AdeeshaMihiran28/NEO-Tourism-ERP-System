@@ -102,7 +102,7 @@ export function CustomerProfile({ customerId }: { customerId: string }) {
 
   const editValue: CustomerInput = {
     firstName: customer.firstName, lastName: customer.lastName,
-    email: customer.email ?? "", phone: customer.phone ?? "", secondaryPhone: customer.secondaryPhone ?? "",
+    email: customer.email ?? "", secondaryEmail: customer.secondaryEmail ?? "", phone: customer.phone ?? "", secondaryPhone: customer.secondaryPhone ?? "",
     dateOfBirth: customer.dateOfBirth?.slice(0, 10) ?? "", nationality: customer.nationality ?? "",
     customerType: customer.customerType, isActive: customer.isActive,
   };
@@ -125,7 +125,7 @@ export function CustomerProfile({ customerId }: { customerId: string }) {
         <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7"><h2 className="mb-5 text-lg font-semibold">Edit customer information</h2><CustomerForm key={customer.updatedAt} initialValue={editValue} submitting={saving} submitLabel="Save Changes" showStatus canEditPrimaryContact={hasPermission("customer.primary_contact.edit")} onSubmit={updateCustomer} /></section>
       ) : (
         <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7"><h2 className="text-lg font-semibold">Customer overview</h2><dl className="mt-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">{[
-          ["Primary phone", customer.phone ?? "—"], ["Primary email", customer.email ?? "—"], ["Additional phone", customer.secondaryPhone ?? "—"], ["Classification", customerTypeLabel[customer.customerType]],
+          ["Primary phone", customer.phone ?? "—"], ["Primary email", customer.email ?? "—"], ["Additional phone", customer.secondaryPhone ?? "—"], ["Additional email", customer.secondaryEmail ?? "—"], ["Classification", customerTypeLabel[customer.customerType]],
           ["Nationality", customer.nationality ?? "—"], ["Date of birth", date(customer.dateOfBirth)], ["Created", date(customer.createdAt)], ["Last activity", dateTimeFormatter.format(new Date(customer.summary.lastActivityAt))],
         ].map(([label, value]) => <div key={label}><dt className="text-xs font-semibold uppercase tracking-wider text-slate-500">{label}</dt><dd className="mt-1 text-sm font-medium text-slate-900">{value}</dd></div>)}</dl></section>
       )}

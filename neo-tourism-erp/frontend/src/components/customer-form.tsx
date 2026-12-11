@@ -27,6 +27,7 @@ export function CustomerForm({
     firstName: initialValue?.firstName ?? "",
     lastName: initialValue?.lastName ?? "",
     email: initialValue?.email ?? "",
+    secondaryEmail: initialValue?.secondaryEmail ?? "",
     phone: initialValue?.phone ?? "",
     secondaryPhone: initialValue?.secondaryPhone ?? "",
     dateOfBirth: initialValue?.dateOfBirth ?? "",
@@ -51,6 +52,7 @@ export function CustomerForm({
       firstName: value.firstName.trim(),
       lastName: value.lastName.trim(),
       email: value.email?.trim() || undefined,
+      secondaryEmail: value.secondaryEmail?.trim() || (initialValue ? null : undefined),
       phone: value.phone?.trim() || undefined,
       secondaryPhone: value.secondaryPhone?.trim() || (initialValue ? null : undefined),
       dateOfBirth: value.dateOfBirth || undefined,
@@ -75,6 +77,10 @@ export function CustomerForm({
       <label className="text-sm font-medium text-slate-700">
         Primary Phone
         <input disabled={!canEditPrimaryContact} type="tel" pattern="[+0-9()\-\s]{7,25}" value={value.phone} onChange={(event) => setField("phone", event.target.value)} className={`${inputClass} disabled:bg-slate-100`} />
+      </label>
+      <label className="text-sm font-medium text-slate-700">
+        Additional Email
+        <input type="email" maxLength={254} value={value.secondaryEmail ?? ""} onChange={(event) => setField("secondaryEmail", event.target.value)} className={inputClass} />
       </label>
       {!canEditPrimaryContact && (
         <p className="text-xs text-slate-500 sm:col-span-2">

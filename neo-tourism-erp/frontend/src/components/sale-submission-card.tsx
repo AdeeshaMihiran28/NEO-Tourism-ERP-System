@@ -6,6 +6,7 @@ import type { FormEvent } from "react";
 import { useAuth } from "@/components/auth-provider";
 import { DepositRequestSection } from "@/components/deposit-request-section";
 import { SalePaymentsSection } from "@/components/sale-payments-section";
+import { SalePassengersSection } from "@/components/sale-passengers-section";
 import { SaleProductsSection } from "@/components/sale-products-section";
 import { ApiError, apiFetch } from "@/lib/api/client";
 import {
@@ -26,7 +27,6 @@ interface FormFields {
   finalBalancePaymentDate: string;
   paymentArrangementNotes: string;
   salesNotes: string;
-  passengerInformation: string;
 }
 
 function fieldsFromSubmission(item: SaleSubmission): FormFields {
@@ -42,7 +42,6 @@ function fieldsFromSubmission(item: SaleSubmission): FormFields {
     finalBalancePaymentDate: item.finalBalancePaymentDate?.slice(0, 10) ?? "",
     paymentArrangementNotes: item.paymentArrangementNotes ?? "",
     salesNotes: item.salesNotes ?? "",
-    passengerInformation: item.passengerInformation ?? "",
   };
 }
 
@@ -155,13 +154,24 @@ export function SaleSubmissionCard({ id, adminMode = false }: { id: string; admi
   if (loading) return <div className="p-12 text-center text-sm text-slate-500">Loading Payment Card…</div>;
   if (!submission || !fields) return <div className="p-12 text-center text-sm text-red-700">{error || "Payment Card not found."}</div>;
 
+  const missingInformation = [
+    !fields.destination && "destination",
+    !fields.travelStartDate && "travel start date",
+    !submission.passengers.length && "passenger",
+    !fields.sellingPrice && "revenue",
+    !fields.estimatedCostOfSale && "estimated cost",
+    !fields.paymentType && "payment type",
+    !submission.products.length && "product",
+    !submission.paymentEntries.length && !submission.installments.length && "payment or installment",
+  ].filter(Boolean) as string[];
+
   return (
     <div className="mx-auto max-w-5xl px-5 py-8 sm:px-8 lg:py-10">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-sm font-semibold uppercase tracking-[0.18em] text-cyan-700">Sale / Payment Card</p>
           <h1 className="mt-2 text-3xl font-semibold text-slate-950">{submission.customer.firstName} {submission.customer.lastName}</h1>
-          <p className="mt-2 text-sm text-slate-600">Sales Advisor: {submission.submittedBy.firstName} {submission.submittedBy.lastName}</p>
+          <p className="mt-2 text-sm text-slate-600">Sales Advisor: {submission.submittedBy.firstName} {submission.submittedBy.lastName} · Team: {submission.submittedBy.department?.name ?? "Not assigned"}</p>
         </div>
         <span className="rounded-full bg-cyan-50 px-3 py-1.5 text-sm font-bold text-cyan-800">{saleStatusLabel(submission.status)}</span>
       </header>
@@ -169,12 +179,15 @@ export function SaleSubmissionCard({ id, adminMode = false }: { id: string; admi
       {submission.status === "ADMIN_ACCEPTED" && <div className="mt-5 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900">{submission.booking ? <>Folder Created Successfully — {submission.booking.folderNumber} · <Link href={`/bookings/${submission.booking.id}`} className="underline">Open Booking</Link></> : "Accepted — Ready for Folder / Booking Creation"}</div>}
       {message && <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">{message}</div>}
       {error && <div className="mt-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>}
+      {submission.status === "DRAFT" && missingInformation.length > 0 && <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><span className="font-semibold">Missing before submission:</span> {missingInformation.join(", ")}.</div>}
 
       <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="grid gap-4 sm:grid-cols-3">
           <div><p className="text-xs uppercase tracking-wider text-slate-500">Customer</p><p className="mt-1 font-semibold text-slate-950">{submission.customer.firstName} {submission.customer.lastName}</p></div>
-          <div><p className="text-xs uppercase tracking-wider text-slate-500">Contact</p><p className="mt-1 text-sm text-slate-800">{submission.customer.phone ?? submission.customer.email ?? "—"}</p></div>
+          <div><p className="text-xs uppercase tracking-wider text-slate-500">Contact</p><p className="mt-1 text-sm text-slate-800">{[submission.customer.phone, submission.customer.secondaryPhone, submission.customer.email, submission.customer.secondaryEmail].filter(Boolean).join(" · ") || "—"}</p></div>
           <div><p className="text-xs uppercase tracking-wider text-slate-500">Lead</p><Link href={`/leads/${submission.leadId}`} className="mt-1 inline-block text-sm font-semibold text-cyan-700">Open original lead →</Link></div>
+          <div><p className="text-xs uppercase tracking-wider text-slate-500">Marketing Medium</p><p className="mt-1 text-sm text-slate-800">{submission.lead.source ?? "Not recorded"}</p></div>
+          <div><p className="text-xs uppercase tracking-wider text-slate-500">Customer Type</p><p className="mt-1 text-sm text-slate-800">{submission.customer.customerType.toLowerCase().replaceAll("_", " ")}</p></div>
         </div>
       </section>
 
@@ -186,8 +199,8 @@ export function SaleSubmissionCard({ id, adminMode = false }: { id: string; admi
               <label className="text-sm font-medium text-slate-700 sm:col-span-2">Destination / Product<input required value={fields.destination} onChange={(event) => setFields({ ...fields, destination: event.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-2.5 disabled:bg-slate-50" /></label>
               <label className="text-sm font-medium text-slate-700">Travel Start<input required type="date" value={fields.travelStartDate} onChange={(event) => setFields({ ...fields, travelStartDate: event.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-2.5 disabled:bg-slate-50" /></label>
               <label className="text-sm font-medium text-slate-700">Travel End<input type="date" min={fields.travelStartDate} value={fields.travelEndDate} onChange={(event) => setFields({ ...fields, travelEndDate: event.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-2.5 disabled:bg-slate-50" /></label>
-              <label className="text-sm font-medium text-slate-700 sm:col-span-2">Passenger information<textarea rows={4} value={fields.passengerInformation} onChange={(event) => setFields({ ...fields, passengerInformation: event.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-2.5 disabled:bg-slate-50" /></label>
             </div>
+            {submission.passengerInformation && !submission.passengers.length && <p className="mt-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900"><span className="font-semibold">Legacy passenger notes:</span> {submission.passengerInformation}</p>}
           </section>
 
           <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -217,7 +230,11 @@ export function SaleSubmissionCard({ id, adminMode = false }: { id: string; admi
       </form>
 
       <div className="mt-6">
-        <SaleProductsSection submissionId={submission.id} products={submission.products} currency={fields.currency || "—"} canEdit={Boolean(canEdit)} onReload={load} />
+        <SalePassengersSection submissionId={submission.id} passengers={submission.passengers} canEdit={Boolean(canEdit)} onReload={load} />
+      </div>
+
+      <div className="mt-6">
+        <SaleProductsSection submissionId={submission.id} products={submission.products} passengers={submission.passengers} currency={fields.currency || "—"} canEdit={Boolean(canEdit)} onReload={load} />
       </div>
 
       <div className="mt-6">

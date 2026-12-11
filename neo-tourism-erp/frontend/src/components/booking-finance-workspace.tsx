@@ -308,16 +308,18 @@ export function BookingFinanceWorkspace({
             ["Adjustments", summary.adjustments],
             ["Passenger Balance", summary.passengerBalance],
             ["Supplier Balance", summary.supplierBalance],
-            ["Expected Profit", summary.expectedProfit],
+            [`Calculated Total Profit (${summary.profitStatus})`, summary.calculatedTotalProfit],
             ["Customer Invoiced", summary.invoicedAmount],
             ["Customer Advances", summary.customerAdvances],
             ["Customer Outstanding", summary.customerOutstanding],
+            ["Customer Credit", summary.customerCreditBalance],
             ["Supplier Invoiced", summary.supplierInvoiceAmount],
             ["Supplier Advances", summary.supplierAdvances],
             ["Supplier Outstanding", summary.supplierOutstanding],
+            ["Supplier Credit", summary.supplierCreditBalance],
             ["Gross Profit", summary.grossProfit],
             ["Gross Margin %", summary.grossMargin],
-            ["Recorded Surcharge", summary.surcharge ?? "Not recorded"],
+            ["Card Processing Surcharge", summary.cardProcessingSurcharge],
             ["Recorded Initial Profit", summary.initialProfit ?? "Not recorded"],
             ["Recorded Balanced Profit (TBI)", summary.balancedProfit ?? "Not recorded"],
             ["Recorded Total Profit", summary.totalProfit ?? "Not recorded"],
@@ -369,6 +371,7 @@ export function BookingFinanceWorkspace({
             ))}
             <input
               placeholder="Reason / notes"
+              required
               value={recordedValues.reason}
               onChange={(event) =>
                 setRecordedValues({
@@ -401,10 +404,23 @@ export function BookingFinanceWorkspace({
             </button>
           </form>
           <p className="mt-2 text-xs text-slate-500">
-            These values are recorded only; the system does not calculate or
-            allocate them.
+            A reason is required. These are audited manual values; Admin Profit
+            and automatic profit allocation remain disabled until their rules
+            are confirmed.
           </p>
         </details>
+      )}
+      {summary?.allocationPreview && (
+        <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+          <p className="font-semibold">50/50 deposit profit preview</p>
+          <p className="mt-1">
+            Initial: {summary.currency} {summary.allocationPreview.initialAllocation}
+            {" · "}Remaining: {summary.currency} {summary.allocationPreview.remainingAllocation}
+          </p>
+          <p className="mt-1 text-xs">
+            Preview only. No automatic release or accounting posting occurs.
+          </p>
+        </div>
       )}
       {vouchers.length > 0 && (
         <div className="mt-5 rounded-xl border p-4">

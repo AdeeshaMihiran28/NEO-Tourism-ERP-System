@@ -87,7 +87,10 @@ export function SalePaymentsSection({
   const agreed = cents(sellingPrice);
   const initial = cents(initialPaymentAmount);
   const scheduledInstallments = installments.reduce((sum, item) => sum + cents(item.amount), 0);
+  const recordedPayments = payments.reduce((sum, item) => sum + cents(item.amount), 0);
+  const verifiedPayments = payments.filter((item) => item.status === "VERIFIED").reduce((sum, item) => sum + cents(item.amount), 0);
   const remaining = agreed - initial;
+  const customerOutstanding = agreed - recordedPayments;
   const discrepancy = agreed - initial - scheduledInstallments;
 
   async function savePayment(event: FormEvent) {
@@ -190,9 +193,12 @@ export function SalePaymentsSection({
       <p className="mt-1 text-sm text-slate-600">Planned installments are separate from recorded customer payments.</p>
       {error && <p className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p>}
 
-      <div className="mt-5 grid gap-3 sm:grid-cols-4">
+      <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <Summary label="Agreed total" value={`${currency} ${money(agreed)}`} />
-        <Summary label="Initial payment" value={`${currency} ${money(initial)}`} />
+        <Summary label="Recorded received" value={`${currency} ${money(recordedPayments)}`} />
+        <Summary label="Verified received" value={`${currency} ${money(verifiedPayments)}`} />
+        <Summary label="Customer outstanding" value={`${currency} ${money(customerOutstanding)}`} warning={customerOutstanding < 0} />
+        <Summary label="Planned initial payment" value={`${currency} ${money(initial)}`} />
         <Summary label="Remaining scheduled balance" value={`${currency} ${money(remaining)}`} />
         <Summary label="Schedule discrepancy" value={`${currency} ${money(discrepancy)}`} warning={discrepancy !== 0} />
       </div>

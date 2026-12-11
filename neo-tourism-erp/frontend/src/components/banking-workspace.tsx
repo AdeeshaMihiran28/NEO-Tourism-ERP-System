@@ -677,18 +677,32 @@ function Reconciliation({
         </div>
         <div className="flex gap-2">
           {canPerform && statement.status !== "RECONCILED" && (
-            <button
-              onClick={() =>
-                void action(
-                  `/banking/statements/${statement.id}/auto-match`,
-                  undefined,
-                  "Exact matches applied.",
-                )
-              }
-              className="rounded-xl border border-violet-300 px-3 py-2 text-sm"
-            >
-              Exact match
-            </button>
+            <>
+              <button
+                onClick={() =>
+                  void action(
+                    `/integrations/wise/statements/${statement.id}/sync`,
+                    undefined,
+                    "Wise statement rows synchronized for review.",
+                  )
+                }
+                className="rounded-xl border border-cyan-300 px-3 py-2 text-sm"
+              >
+                Sync Wise
+              </button>
+              <button
+                onClick={() =>
+                  void action(
+                    `/banking/statements/${statement.id}/auto-match`,
+                    undefined,
+                    "Exact matches applied.",
+                  )
+                }
+                className="rounded-xl border border-violet-300 px-3 py-2 text-sm"
+              >
+                Exact match
+              </button>
+            </>
           )}
           {canFinalize && statement.status !== "RECONCILED" && (
             <button
