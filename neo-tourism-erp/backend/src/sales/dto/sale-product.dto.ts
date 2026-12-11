@@ -2,6 +2,7 @@ import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsDateString,
   IsEnum,
   IsOptional,
   IsString,
@@ -11,6 +12,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import {
+  BookingSupplierStatus,
   SaleProductCategory,
   SaleProductReferenceType,
 } from '../../../generated/prisma/enums';
@@ -44,9 +46,30 @@ export class SaveSaleProductDto {
   @IsString()
   @Matches(moneyPattern, {
     message:
+      'sellingPrice must be a valid non-negative amount with at most 2 decimal places.',
+  })
+  sellingPrice?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @Matches(moneyPattern, {
+    message:
       'estimatedSupplierCost must be a valid non-negative amount with at most 2 decimal places.',
   })
   estimatedSupplierCost?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z]{3}$/, { message: 'currency must be a 3-letter code.' })
+  currency?: string | null;
+
+  @IsOptional()
+  @IsEnum(BookingSupplierStatus)
+  status?: BookingSupplierStatus;
+
+  @IsOptional()
+  @IsDateString({ strict: true })
+  deadline?: string | null;
 
   @IsOptional()
   @IsString()
@@ -64,4 +87,10 @@ export class SaveSaleProductDto {
   @ValidateNested({ each: true })
   @Type(() => SaleProductReferenceDto)
   references?: SaleProductReferenceDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsUUID('4', { each: true })
+  passengerIds?: string[];
 }

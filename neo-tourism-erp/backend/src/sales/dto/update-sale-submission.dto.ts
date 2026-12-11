@@ -7,7 +7,10 @@ import {
   Matches,
   MaxLength,
 } from 'class-validator';
-import { PaymentMethod } from '../../../generated/prisma/enums';
+import {
+  BookingPaymentType,
+  PaymentMethod,
+} from '../../../generated/prisma/enums';
 
 const moneyPattern = /^(0|[1-9]\d{0,9})(\.\d{1,2})?$/;
 
@@ -38,9 +41,38 @@ export class UpdateSaleSubmissionDto {
   @IsString()
   @Matches(moneyPattern, {
     message:
+      'estimatedCostOfSale must be a valid non-negative amount with at most 2 decimal places.',
+  })
+  estimatedCostOfSale?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(moneyPattern, {
+    message:
       'depositAmount must be a valid non-negative amount with at most 2 decimal places.',
   })
   depositAmount?: string;
+
+  @IsOptional()
+  @IsEnum(BookingPaymentType)
+  paymentType?: BookingPaymentType;
+
+  @IsOptional()
+  @IsString()
+  @Matches(moneyPattern, {
+    message:
+      'initialPaymentAmount must be a valid non-negative amount with at most 2 decimal places.',
+  })
+  initialPaymentAmount?: string;
+
+  @IsOptional()
+  @IsDateString({ strict: true })
+  finalBalancePaymentDate?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  paymentArrangementNotes?: string;
 
   @IsOptional()
   @IsString()
@@ -60,4 +92,9 @@ export class UpdateSaleSubmissionDto {
   @IsString()
   @MaxLength(4000)
   salesNotes?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(10000)
+  passengerInformation?: string;
 }

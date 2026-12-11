@@ -109,4 +109,18 @@ export class UsersController {
       getRequestMetadata(request),
     );
   }
+
+  @Post(':id/resend-invitation')
+  @Permissions('user.edit')
+  resendInvitation(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() request: Request,
+  ) {
+    return this.usersService.resendInvitation(
+      id,
+      user,
+      getRequestMetadata(request),
+    );
+  }
 }

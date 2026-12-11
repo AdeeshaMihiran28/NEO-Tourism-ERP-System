@@ -20,6 +20,7 @@ import type { CreateUserDto } from './dto/create-user.dto';
 import type { ResetPasswordDto } from './dto/reset-password.dto';
 import type { UpdateUserStatusDto } from './dto/update-user-status.dto';
 import type { UpdateUserDto } from './dto/update-user.dto';
+import { AccountProvisioningService } from '../account-provisioning/account-provisioning.service';
 
 const PASSWORD_SALT_ROUNDS = 12;
 
@@ -34,6 +35,8 @@ const userListInclude = {
       jobTitle: true,
       organizationLevel: true,
       employmentStatus: true,
+      archivedAt: true,
+      erpAccountDisabled: true,
       department: { select: { name: true } },
     },
   },
@@ -46,6 +49,14 @@ const userListInclude = {
       },
     },
   },
+  accountInvitations: {
+    select: {
+      usedAt: true,
+      invalidatedAt: true,
+    },
+    orderBy: { createdAt: 'desc' as const },
+    take: 1,
+  },
 } satisfies Prisma.UserInclude;
 
 @Injectable()
@@ -53,6 +64,7 @@ export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
+    private readonly accountProvisioning: AccountProvisioningService,
   ) {}
 
   async findAll() {
@@ -67,6 +79,17 @@ export class UsersService {
       firstName: user.firstName,
       lastName: user.lastName,
       isActive: user.isActive,
+      accountState: user.isActive
+        ? 'ACTIVE'
+        : user.accountInvitations.some(
+              ({ usedAt, invalidatedAt }) => !usedAt && !invalidatedAt,
+            ) &&
+            user.employee &&
+            !user.employee.erpAccountDisabled &&
+            !user.employee.archivedAt &&
+            ['ACTIVE', 'PROBATION'].includes(user.employee.employmentStatus)
+          ? 'PENDING_ACTIVATION'
+          : 'DISABLED',
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
       department: user.department?.name ?? null,
@@ -76,6 +99,12 @@ export class UsersService {
         !!user.employee &&
         ['INACTIVE', 'TERMINATED'].includes(user.employee.employmentStatus),
       roles: user.roles.map(({ role }) => role.name).sort(),
+      rolesDetailed: user.roles
+        .map(({ role, source }) => ({
+          name: role.name,
+          source: (source as string | undefined) ?? 'MANUAL',
+        }))
+        .sort((left, right) => left.name.localeCompare(right.name)),
       permissions: [
         ...new Set(
           user.roles.flatMap(({ role }) =>
@@ -87,7 +116,7 @@ export class UsersService {
   }
 
   async accessOptions() {
-    const [employees, roles] = await this.prisma.$transaction([
+    const [employees, roles, departments] = await this.prisma.$transaction([
       this.prisma.employee.findMany({
         where: { archivedAt: null },
         select: {
@@ -107,8 +136,13 @@ export class UsersService {
         select: { id: true, name: true, description: true },
         orderBy: { name: 'asc' },
       }),
+      this.prisma.department.findMany({
+        where: { isActive: true },
+        select: { id: true, name: true },
+        orderBy: { name: 'asc' },
+      }),
     ]);
-    return { employees, roles };
+    return { employees, roles, departments };
   }
 
   async findOne(id: string) {
@@ -246,6 +280,15 @@ export class UsersService {
         if (dto.employeeId && dto.employeeId !== existing.employee?.id)
           await this.ensureEmployeeAvailable(transaction, dto.employeeId);
 
+        const existingRoleIds = existing.roles.map(({ roleId }) => roleId);
+        const wantedRoleIds = dto.roleIds ? [...new Set(dto.roleIds)] : null;
+        const removedRoleIds = wantedRoleIds
+          ? existingRoleIds.filter((roleId) => !wantedRoleIds.includes(roleId))
+          : [];
+        const addedRoleIds = wantedRoleIds
+          ? wantedRoleIds.filter((roleId) => !existingRoleIds.includes(roleId))
+          : [];
+
         const updated = await transaction.user.update({
           where: { id },
           data: {
@@ -265,10 +308,18 @@ export class UsersService {
             ...(dto.departmentId !== undefined && {
               departmentId: dto.departmentId,
             }),
+            // Explicit IT assignment replaces the SET but preserves each kept
+            // row's assignment source: rows that stay keep MANUAL/AUTO tags,
+            // so future position syncs can still tell them apart. New rows
+            // default to MANUAL — an explicit human grant.
             ...(dto.roleIds !== undefined && {
               roles: {
-                deleteMany: {},
-                create: dto.roleIds.map((roleId) => ({ roleId })),
+                ...(removedRoleIds.length && {
+                  deleteMany: { roleId: { in: removedRoleIds } },
+                }),
+                ...(addedRoleIds.length && {
+                  create: addedRoleIds.map((roleId) => ({ roleId })),
+                }),
               },
             }),
           },
@@ -335,7 +386,83 @@ export class UsersService {
         include: userIdentityInclude,
       });
       if (!existing) throw new NotFoundException('User not found.');
-      if (existing.isActive === dto.isActive) return existing;
+      const employee = await transaction.employee.findUnique({
+        where: { userId: id },
+      });
+      if (
+        dto.isActive &&
+        employee &&
+        (employee.archivedAt ||
+          !['ACTIVE', 'PROBATION'].includes(employee.employmentStatus))
+      )
+        throw new ConflictException(
+          'Inactive, terminated or archived employees cannot be enabled.',
+        );
+      if (dto.isActive) {
+        const invitations = await transaction.accountInvitation.findMany({
+          where: { userId: id },
+          select: { usedAt: true },
+        });
+        if (invitations.length && invitations.every(({ usedAt }) => !usedAt))
+          throw new ConflictException(
+            'Pending employee accounts must be activated through their invitation.',
+          );
+      }
+      if (existing.isActive === dto.isActive) {
+        if (!dto.isActive) {
+          const invitationsInvalidated =
+            await this.accountProvisioning.invalidateOpenInvitations(
+              id,
+              transaction,
+            );
+          await transaction.employee.updateMany({
+            where: { userId: id },
+            data: { erpAccountDisabled: true },
+          });
+          await transaction.offboardingTask.updateMany({
+            where: {
+              employee: { userId: id },
+              category: 'ACCESS',
+              status: { in: ['PENDING', 'IN_PROGRESS'] },
+            },
+            data: {
+              status: 'COMPLETED',
+              completedById: actor.id,
+              completedAt: new Date(),
+            },
+          });
+          await transaction.employeeAccessReview.updateMany({
+            where: {
+              employee: { userId: id },
+              triggerType: 'OFFBOARDING',
+              status: 'PENDING',
+            },
+            data: {
+              status: 'COMPLETED',
+              reviewedById: actor.id,
+              reviewedAt: new Date(),
+              notes: 'ERP access disabled through IT & Access Management.',
+            },
+          });
+          if (invitationsInvalidated)
+            await this.auditService.log(
+              {
+                actorUserId: actor.id,
+                entityType: 'User',
+                entityId: id,
+                action: 'USER_ACCESS_DISABLED',
+                oldValues: { accountState: 'PENDING_ACTIVATION' },
+                newValues: {
+                  accountState: 'DISABLED',
+                  invitationsInvalidated,
+                },
+                requestMetadata,
+              },
+              transaction,
+            );
+        }
+        return existing;
+      }
       if (existing.isActive && !dto.isActive)
         await this.ensureAdministratorRemains(transaction, id, false);
 
@@ -349,6 +476,10 @@ export class UsersService {
         data: { erpAccountDisabled: !dto.isActive },
       });
       if (!dto.isActive) {
+        await this.accountProvisioning.invalidateOpenInvitations(
+          id,
+          transaction,
+        );
         await transaction.offboardingTask.updateMany({
           where: {
             employee: { userId: id },
@@ -395,6 +526,18 @@ export class UsersService {
     return toSafeUser(this.prisma, user);
   }
 
+  resendInvitation(
+    id: string,
+    actor: AuthenticatedUser,
+    requestMetadata?: RequestMetadata,
+  ) {
+    return this.accountProvisioning.resendInvitation(
+      id,
+      actor.id,
+      requestMetadata,
+    );
+  }
+
   async resetPassword(
     id: string,
     dto: ResetPasswordDto,
@@ -403,6 +546,20 @@ export class UsersService {
   ) {
     return this.prisma.$transaction(async (transaction) => {
       await this.ensureUserExists(transaction, id);
+      const pendingEmployeeAccount = await transaction.user.findFirst({
+        where: {
+          id,
+          isActive: false,
+          employee: { isNot: null },
+          accountInvitations: { some: {} },
+          NOT: { accountInvitations: { some: { usedAt: { not: null } } } },
+        },
+        select: { id: true },
+      });
+      if (pendingEmployeeAccount)
+        throw new ConflictException(
+          'Pending employee accounts must set their password through the invitation.',
+        );
       await transaction.user.update({
         where: { id },
         data: {
