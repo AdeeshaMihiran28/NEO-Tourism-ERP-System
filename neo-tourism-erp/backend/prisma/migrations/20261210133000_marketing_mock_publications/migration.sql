@@ -1,0 +1,5 @@
+ALTER TABLE "MarketingPublication"
+  ADD COLUMN "mode" TEXT NOT NULL DEFAULT 'MANUAL_UNVERIFIED',
+  ADD COLUMN "mockScenario" TEXT,
+  ADD COLUMN "attemptCount" INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN "lastError" TEXT;
